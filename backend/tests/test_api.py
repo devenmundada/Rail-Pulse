@@ -145,3 +145,11 @@ def test_register_passenger(client):
     r = client.post("/api/auth/register", json={"email": f"new{uuid.uuid4().hex[:6]}@gmail.com",
                                                 "name": "New User", "password": "longenough1"})
     assert r.status_code == 200 and r.json()["user"]["role"] == "PASSENGER"
+
+
+def test_builtin_telemetry_stays_off_even_if_the_host_configures_opentelemetry(monkeypatch):
+    # Vercel's runtime configures OpenTelemetry; FastAPI's native telemetry then crashed every request.
+    import fastapi.telemetry._asgi as native
+
+    monkeypatch.setattr(native, "_unconfigured", lambda provider: False)   # "a provider is configured"
+    assert app._native_telemetry.enabled() is False

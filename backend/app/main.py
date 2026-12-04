@@ -22,7 +22,11 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="RailPulse API", version="1.0.0", lifespan=lifespan)
+# FastAPI's built-in OpenTelemetry switches itself on when the host configures a provider. Vercel's
+# Python runtime does, with an incompatible logs API, which made every request fail (500). We don't
+# use it, so it stays off.
+app = FastAPI(title="RailPulse API", version="1.0.0", lifespan=lifespan,
+              telemetry={"tracing": False, "metrics": False, "logs": False})
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
