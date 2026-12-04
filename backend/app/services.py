@@ -1,0 +1,415 @@
+"""Business logic: turn database rows into engine input, validate operator actions,
+record them (append-only), and write the resulting ETA revisions."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from .config import settings
+from .db import aware, utcnow
+from .engine import Source, StopFacts, StopPlan, StopPrediction, diff, earliest_possible, recompute
+from .models import ACTUAL, CONFIRM, OVERRIDE, EtaRevision, RouteStop, RunEvent, TrainRun, User
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+# ───────────────────────────── loading ─────────────────────────────
+
+def hhmm(dt: datetime | None) -> str:
+    return aware(dt).astimezone(IST).strftime("%H:%M") if dt else "--:--"
+
+
+def get_run(db: Session, run_id: int, lock: bool = False) -> TrainRun:
+    q = select(TrainRun).where(TrainRun.id == run_id).options(selectinload(TrainRun.train))
+    if lock:
+        q = q.with_for_update()
+    run = db.execute(q).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(404, "Train run not found.")
+    return run
+
+
+def route_stops(db: Session, train_number: str) -> list[RouteStop]:
+    q = (select(RouteStop).where(RouteStop.train_number == train_number)
+         .options(selectinload(RouteStop.station)).order_by(RouteStop.seq))
+    return list(db.execute(q).scalars())
+
+
+def plan_for(run: TrainRun, stops: list[RouteStop]) -> list[StopPlan]:
+    start = aware(run.scheduled_start)
+
+    def at(offset: int | None) -> datetime | None:
+        return None if offset is None else start + timedelta(minutes=offset)
+
+    return [StopPlan(s.seq, s.station_code, at(s.arr_offset_min), at(s.dep_offset_min),
+                     s.min_run_min, s.min_halt_min, s.is_commercial) for s in stops]
+
+
+def run_events(db: Session, run_id: int) -> list[RunEvent]:
+    q = (select(RunEvent).where(RunEvent.run_id == run_id)
+         .options(selectinload(RunEvent.author)).order_by(RunEvent.id))
+    return list(db.execute(q).scalars())
+
+
+def facts_from(events: list[RunEvent | dict]) -> dict[int, StopFacts]:
+    """Latest value of each kind wins: a correction is simply a newer ACTUAL row.
+    CONFIRM means "the system's time is right", so it withdraws any earlier crew estimate."""
+    facts: dict[int, StopFacts] = {}
+    for e in events:
+        get = e.get if isinstance(e, dict) else lambda k, _e=e: getattr(_e, k)
+        f = facts.setdefault(get("stop_seq"), StopFacts())
+        kind, etype, value = get("kind"), get("event_type"), aware(get("value_time"))
+        if etype == ACTUAL:
+            setattr(f, f"actual_{kind}", value)
+        elif etype == OVERRIDE:
+            setattr(f, f"override_{kind}", value)
+        elif etype == CONFIRM:
+            setattr(f, f"override_{kind}", None)
+    return facts
+
+
+def latest_revisions(db: Session, run_id: int) -> dict[tuple[int, str], EtaRevision]:
+    rows = db.execute(select(EtaRevision).where(EtaRevision.run_id == run_id).order_by(EtaRevision.id)).scalars()
+    latest: dict[tuple[int, str], EtaRevision] = {}
+    for r in rows:
+        latest[(r.stop_seq, r.kind)] = r
+    return latest
+
+
+def write_revisions(db: Session, run_id: int, preds: list[StopPrediction],
+                    cause_event_id: int | None, created_at: datetime | None = None) -> int:
+    """Append a revision for every expected time that changed. Returns how many were written."""
+    latest = latest_revisions(db, run_id)
+    written = 0
+    for p in preds:
+        for kind in ("arr", "dep"):
+            tp = getattr(p, kind)
+            if tp.value is None:
+                continue
+            prev = latest.get((p.seq, kind))
+            if (prev is None or aware(prev.eta) != tp.value or prev.source != tp.source.value
+                    or prev.needs_review != tp.needs_review):
+                db.add(EtaRevision(run_id=run_id, stop_seq=p.seq, kind=kind, eta=tp.value,
+                                   source=tp.source.value, needs_review=tp.needs_review,
+                                   caused_by_event_id=cause_event_id, created_at=created_at or utcnow()))
+                written += 1
+    return written
+
+
+# ───────────────────────────── validation ─────────────────────────────
+
+def _fail(message: str, **extra) -> None:
+    raise HTTPException(422, {"message": message, **extra})
+
+
+def _minute(t: datetime) -> datetime:
+    return t.replace(second=0, microsecond=0)
+
+
+def validate_event(plan: list[StopPlan], names: dict[int, str], facts: dict[int, StopFacts],
+                   preds: dict[int, StopPrediction], now: datetime, etype: str, kind: str,
+                   seq: int, value: datetime | None, reason: str | None) -> datetime:
+    """Checks one operator action. Returns the time to store (or raises 422 with a plain message)."""
+    idx = next((i for i, s in enumerate(plan) if s.seq == seq), None)
+    if idx is None:
+        _fail("This station is not on this train's route.")
+    if kind not in ("arr", "dep"):
+        _fail("Kind must be 'arr' or 'dep'.")
+    if kind == "arr" and idx == 0:
+        _fail("The first station has no arrival.")
+    if kind == "dep" and idx == len(plan) - 1:
+        _fail("The last station has no departure.")
+    if etype not in (ACTUAL, OVERRIDE, CONFIRM):
+        _fail("Unknown action.")
+
+    here = facts.get(seq) or StopFacts()
+    already = getattr(here, f"actual_{kind}")
+    word = "arrival at" if kind == "arr" else "departure from"
+    name = names[seq]
+
+    if etype == ACTUAL:
+        v = value or now
+        if v > now + timedelta(minutes=settings.clock_tolerance_min):
+            _fail("An actual time can't be in the future.")
+        if already is not None and not (reason or "").strip():
+            _fail(f"The {word} {name} is already recorded at {hhmm(already)}. "
+                  "Changing a recorded time needs a reason.")
+        lower, lower_msg = None, ""
+        if kind == "arr":
+            prev = plan[idx - 1]
+            lower = (facts.get(prev.seq) or StopFacts()).actual_dep
+            if lower is None:
+                _fail(f"Record the departure from {names[prev.seq]} first.")
+            lower_msg = f"Arrival can't be before the departure from {names[prev.seq]} ({hhmm(lower)})."
+            nxt = here.actual_dep
+        else:
+            if idx > 0:
+                lower = here.actual_arr
+                if lower is None:
+                    _fail(f"Record the arrival at {name} first.")
+                lower_msg = f"Departure can't be before the arrival ({hhmm(lower)})."
+            nxt = (facts.get(plan[idx + 1].seq) or StopFacts()).actual_arr
+        # Taps are stored to the second but typed times are whole minutes: a typed time in the
+        # same minute as a neighbouring record is accepted and kept in order (snapped to it).
+        if lower is not None and v < lower:
+            if v < _minute(lower):
+                _fail(lower_msg)
+            v = lower
+        if nxt is not None and v > nxt:
+            if _minute(v) > _minute(nxt):
+                _fail(f"That is after the next recorded time ({hhmm(nxt)}).")
+            v = nxt
+        return v
+
+    if already is not None:
+        _fail(f"The {word} {name} already happened at {hhmm(already)}. Use Correct to fix a recorded time.")
+
+    if etype == CONFIRM:
+        return getattr(preds[seq], kind).value
+
+    # OVERRIDE
+    if value is None:
+        _fail("Choose a time.")
+    if not (reason or "").strip():
+        _fail("Please choose a reason. It helps passengers and future predictions.")
+    earliest = earliest_possible(plan, facts, now, seq, kind)
+    if value < earliest - timedelta(seconds=59):
+        _fail(f"Too early. Based on the fastest known running time, the earliest possible "
+              f"{word} {name} is {hhmm(earliest)}.", earliest=earliest.isoformat())
+    # Same minute as the earliest possible time: store the exact earliest, otherwise the
+    # engine would immediately flag the estimate as impossible (needs review).
+    return max(value, earliest)
+
+
+# ───────────────────────────── recording ─────────────────────────────
+
+def compute(db: Session, run: TrainRun, now: datetime, extra: dict | None = None):
+    stops = route_stops(db, run.train_number)
+    plan = plan_for(run, stops)
+    events = run_events(db, run.id)
+    facts = facts_from(events + ([extra] if extra else []))
+    # An archived run is frozen: its unreported times no longer slide with the clock.
+    preds = recompute(plan, facts, None if run.status == "ARCHIVED" else now)
+    return stops, plan, events, facts, preds
+
+
+def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, seq: int,
+                value: datetime | None, reason: str | None, client_event_id: str | None = None,
+                now: datetime | None = None, preview: bool = False) -> dict:
+    """Validate, then either preview the impact or record the event and its ETA revisions."""
+    now = (aware(now) or utcnow()).astimezone(timezone.utc)
+    value = aware(value).astimezone(timezone.utc) if value else None
+
+    if run.status == "ARCHIVED":
+        raise HTTPException(409, "This journey was archived when the demo restarted. "
+                                 "Go back to My trains and open today's run.")
+
+    if client_event_id and not preview:
+        dup = db.execute(select(RunEvent).where(RunEvent.client_event_id == client_event_id)).scalar_one_or_none()
+        if dup is not None:
+            return {"duplicate": True, "event_id": dup.id, "changes": []}
+
+    stops, plan, events, facts, before = compute(db, run, now)
+    names = {s.seq: s.station.name for s in stops}
+    stored = validate_event(plan, names, facts, {p.seq: p for p in before}, now,
+                            etype, kind, seq, value, reason)
+
+    previous = next((e for e in reversed(events) if e.event_type == ACTUAL and e.kind == kind
+                     and e.stop_seq == seq), None) if etype == ACTUAL else None
+    new = {"stop_seq": seq, "kind": kind, "event_type": etype, "value_time": stored}
+    after = recompute(plan, facts_from(events + [new]), now)
+    changes = [c for c in diff(before, after) if c.before != c.after]
+
+    result = {
+        "changes": [{
+            "seq": c.seq, "station": names[c.seq], "kind": c.kind,
+            "before": c.before.isoformat() if c.before else None,
+            "after": c.after.isoformat() if c.after else None,
+            "source": c.source.value if c.source else None,
+        } for c in changes],
+    }
+    if preview:
+        return {"preview": True, **result}
+
+    event = RunEvent(run_id=run.id, stop_seq=seq, event_type=etype, kind=kind, value_time=stored,
+                     reason=(reason or "").strip() or None, client_event_id=client_event_id,
+                     supersedes_event_id=previous.id if previous else None,
+                     created_by=user.id, created_at=now)
+    db.add(event)
+    db.flush()
+    write_revisions(db, run.id, after, event.id, created_at=now)
+
+    last = plan[-1].seq
+    final_arr = facts_from(events + [new]).get(last)
+    if final_arr and final_arr.actual_arr:
+        run.status = "COMPLETED"
+    elif etype == ACTUAL:
+        run.status = "RUNNING"
+    db.commit()
+    return {"event_id": event.id, **result}
+
+
+# ───────────────────────────── read models ─────────────────────────────
+
+def _tp(tp, sched: datetime | None) -> dict:
+    return {
+        "value": tp.value.isoformat() if tp.value else None,
+        "source": tp.source.value if tp.source else None,
+        "delay_min": round((tp.value - sched).total_seconds() / 60) if (tp.value and sched) else None,
+        "needs_review": tp.needs_review,
+        "override_value": tp.override_value.isoformat() if tp.override_value else None,
+        "clock_adjusted": tp.clock_adjusted,
+        "faster_than_model": tp.faster_than_model,
+    }
+
+
+def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
+    now = aware(now) or utcnow()
+    stops, plan, events, facts, preds = compute(db, run, now)
+    names = {s.seq: s.station.name for s in stops}
+    codes = {s.seq: s.station_code for s in stops}
+    order = [s.seq for s in stops]
+
+    def passed(seq: int) -> bool:
+        f = facts.get(seq) or StopFacts()
+        return f.actual_dep is not None or (seq == order[-1] and f.actual_arr is not None)
+
+    last_idx = max((i for i, s in enumerate(order)
+                    if (facts.get(s) or StopFacts()).actual_arr or (facts.get(s) or StopFacts()).actual_dep),
+                   default=-1)
+    p_by = {p.seq: p for p in preds}
+    # delay_at: which station the headline delay refers to (the next thing that will happen)
+    if last_idx == -1:
+        position = f"Not started · departs {names[order[0]]} {hhmm(p_by[order[0]].dep.value)}"
+        delay, delay_at = p_by[order[0]].dep_delay_min, names[order[0]]
+        state = "NOT_STARTED"
+    elif passed(order[-1]):
+        position, state = f"Arrived at {names[order[-1]]}", "COMPLETED"
+        delay, delay_at = p_by[order[-1]].arr_delay_min, names[order[-1]]
+    else:
+        s = order[last_idx]
+        f = facts[s]
+        if f.actual_dep is not None:
+            nxt = order[last_idx + 1]
+            position, delay, delay_at = f"Between {names[s]} and {names[nxt]}", p_by[nxt].arr_delay_min, names[nxt]
+        else:
+            position, delay, delay_at = f"At {names[s]}", p_by[s].dep_delay_min, names[s]
+        state = "RUNNING"
+
+    last_event = events[-1] if events else None
+    return {
+        "id": run.id,
+        "train": {"number": run.train.number, "name": run.train.name},
+        "run_date": run.run_date.isoformat(),
+        "status": run.status,
+        "state": state,
+        "operator_id": run.operator_id,
+        "operator_name": run.operator.name if run.operator else None,
+        "from": names[order[0]], "to": names[order[-1]],
+        "position": position,
+        "delay_min": delay,
+        "delay_at": delay_at,
+        "needs_review_count": sum(p.arr.needs_review or p.dep.needs_review for p in preds),
+        "last_update": {
+            "at": aware(last_event.created_at).isoformat(),
+            "by": last_event.author.name,
+        } if last_event else None,
+        "now": now.isoformat(),
+        "stops": [{
+            "seq": p.seq,
+            "code": codes[p.seq],
+            "name": names[p.seq],
+            "sched_arr": p.sched_arr.isoformat() if p.sched_arr else None,
+            "sched_dep": p.sched_dep.isoformat() if p.sched_dep else None,
+            "arr": _tp(p.arr, p.sched_arr),
+            "dep": _tp(p.dep, p.sched_dep),
+            "passed": passed(p.seq),
+            "is_commercial": next(s.is_commercial for s in stops if s.seq == p.seq),
+        } for p in preds],
+    }
+
+
+def run_summary(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
+    v = run_view(db, run, now)
+    return {k: v[k] for k in ("id", "train", "run_date", "status", "state", "operator_id", "operator_name",
+                              "from", "to", "position", "delay_min", "delay_at", "needs_review_count",
+                              "last_update")}
+
+
+def trail(db: Session, run: TrainRun) -> list[dict]:
+    stops = {s.seq: s.station.name for s in route_stops(db, run.train_number)}
+    revs = db.execute(select(EtaRevision).where(EtaRevision.run_id == run.id)
+                      .where(EtaRevision.caused_by_event_id.is_not(None)).order_by(EtaRevision.id)).scalars()
+    impact: dict[int, list[dict]] = {}
+    for r in revs:
+        impact.setdefault(r.caused_by_event_id, []).append(
+            {"station": stops.get(r.stop_seq), "kind": r.kind, "eta": aware(r.eta).isoformat(), "source": r.source})
+    out = []
+    for e in reversed(run_events(db, run.id)):
+        out.append({
+            "id": e.id,
+            "at": aware(e.created_at).isoformat(),
+            "by": {"name": e.author.name, "role": e.author.role},
+            "station": stops.get(e.stop_seq), "seq": e.stop_seq,
+            "type": e.event_type, "kind": e.kind,
+            "value": aware(e.value_time).isoformat() if e.value_time else None,
+            "reason": e.reason,
+            "is_correction": e.supersedes_event_id is not None,
+            "impact": impact.get(e.id, []),
+        })
+    return out
+
+
+def stop_history(db: Session, run: TrainRun, seq: int, kind: str) -> dict:
+    stops = route_stops(db, run.train_number)
+    stop = next((s for s in stops if s.seq == seq), None)
+    if stop is None:
+        raise HTTPException(404, "Station not on this route.")
+    names = {s.seq: s.station.name for s in stops}
+    plan = {p.seq: p for p in plan_for(run, stops)}
+    sched = plan[seq].sched_arr if kind == "arr" else plan[seq].sched_dep
+    q = (select(EtaRevision).where(EtaRevision.run_id == run.id, EtaRevision.stop_seq == seq,
+                                   EtaRevision.kind == kind)
+         .options(selectinload(EtaRevision.cause).selectinload(RunEvent.author)).order_by(EtaRevision.id))
+    rows = []
+    for r in db.execute(q).scalars():
+        c = r.cause
+        rows.append({
+            "at": aware(r.created_at).isoformat(),
+            "eta": aware(r.eta).isoformat(),
+            "source": r.source,
+            "needs_review": r.needs_review,
+            "delay_min": round((aware(r.eta) - sched).total_seconds() / 60) if sched else None,
+            "cause": None if c is None else {
+                "type": c.event_type, "kind": c.kind, "station": names.get(c.stop_seq),
+                "value": aware(c.value_time).isoformat() if c.value_time else None,
+                "by": c.author.name, "reason": c.reason,
+            },
+        })
+    return {"station": names[seq], "kind": kind, "scheduled": sched.isoformat() if sched else None,
+            "revisions": rows}
+
+
+def station_board(db: Session, code: str, now: datetime | None = None) -> list[dict]:
+    now = aware(now) or utcnow()
+    runs = db.execute(select(TrainRun).join(RouteStop, RouteStop.train_number == TrainRun.train_number)
+                      .where(RouteStop.station_code == code, TrainRun.status != "ARCHIVED")
+                      .options(selectinload(TrainRun.train), selectinload(TrainRun.operator))).scalars().unique()
+    board = []
+    for run in runs:
+        v = run_view(db, run, now)
+        stop = next(s for s in v["stops"] if s["code"] == code)
+        expected = stop["arr"]["value"] or stop["dep"]["value"]
+        if expected and datetime.fromisoformat(expected) < now - timedelta(hours=3):
+            continue
+        board.append({"run_id": run.id, "train": v["train"], "from": v["from"], "to": v["to"],
+                      "position": v["position"], "state": v["state"], "stop": stop, "expected": expected})
+    return sorted(board, key=lambda b: b["expected"] or "")
+
+
+def default_now() -> datetime:
+    return datetime.now(timezone.utc)

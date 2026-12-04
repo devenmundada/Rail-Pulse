@@ -1,0 +1,100 @@
+# 🚆 RailPulse
+
+**When will my train *really* reach my station, and who says so?**
+
+Indian Railways passengers rarely know when a delayed train will actually arrive: a delay at one station ripples down the route, and trains also win time back where the timetable has slack. The person who knows best is the crew on the train. RailPulse gives the **train operator** a one-tap app to record arrivals and departures and to correct upcoming times. A **cascade engine** instantly recalculates every later station, and **passengers** see it live. **Nothing is ever overwritten**: every change is kept with who, what, when and why.
+
+> Where Is My Train tells you where the train is. RailPulse tells you when it will reach *your* station, why, and who said so. And every update teaches the system the real running times.
+
+## Live demo
+- App: **https://rail-pulse-lilac.vercel.app** (Vercel, Singapore region · Neon Postgres, Singapore)
+- Demo password for all accounts: `railpulse123`
+
+| Role | Email | Can do |
+|---|---|---|
+| Passenger | `passenger@railpulse.demo` | Read-only: train view, station board, history |
+| Operator, 12722 Dakshin Express | `op.dakshin@railpulse.demo` | Update **only** 12722 |
+| Operator, 12951 Mumbai Rajdhani | `op.rajdhani@railpulse.demo` | Update **only** 12951 |
+| Operator, 12105 Vidarbha Express | `op.vidarbha@railpulse.demo` | Update **only** 12105 |
+| Admin | `admin@railpulse.demo` | Update any train, reset demo |
+
+**Best demo:** open two windows side by side (or one normal and one private window). Log in as `op.dakshin` on the left and as `passenger` on the right (open 12722). Tap **Arrived at Agra**, then **Departed from Agra**, then **Edit** the Jhansi arrival with a reason and watch the impact preview:
+- **+20 min**: only Jhansi changes. The timetable has 49 min of spare time before Nagpur, so the train makes it up (the preview says so).
+- **+60 min**: the delay cascades to Itarsi and Nagpur (Nagpur about 11 min late).
+
+Within ~5 seconds the passenger screen shows the new times, the reason, and the history of every change (tap a station).
+
+> Journeys are created relative to the time of the last reset. If nobody has recorded anything for 60 minutes, the next visit starts fresh journeys automatically (old journeys are archived, never deleted, and become read-only). You can also press **Reset demo journeys** as an operator or admin at any time.
+
+## How it works (one minute)
+- **Map:** each train's timetable stores, per section, the *scheduled* and *fastest possible* run, and per station the *scheduled* and *shortest possible* halt. The difference is **slack**: time a late train can win back.
+- **Sensor:** the operator records `Arrived` / `Departed` (one tap), or estimates a future time with a reason.
+- **Calculator:** after every input, one forward pass recalculates every later station:
+  - late → lateness shrinks by the section slack while running, and by the halt slack at a station (never below on-time)
+  - early → stays early, but **never leaves a passenger station before its scheduled time**
+  - precedence: **actual > crew estimate > calculated > timetable**
+  - an estimate that becomes impossible is **flagged for review**, never silently replaced
+  - an event that should have happened but wasn't reported is pushed to "now" (**the clock is an input**)
+- **Diary:** `run_events` (what people did) and `eta_revisions` (how every expected time changed, and which event caused it) are **append-only, enforced by database triggers**. Corrections are new rows that point to the old one.
+
+Full rules and every edge case: [SPEC.md](SPEC.md).
+
+## Stack
+| Part | Tech |
+|---|---|
+| Backend | Python 3.13, **FastAPI**, SQLAlchemy 2, Pydantic, PyJWT, bcrypt |
+| Engine | Pure Python function `recompute(plan, facts, now)`, no I/O, fully unit-tested |
+| Database | **PostgreSQL** (Neon) in production, SQLite locally; append-only triggers on history tables |
+| Frontend | React 18, Vite, Tailwind CSS 4, React Router; polls every 5 s |
+| Hosting | **Vercel** (static frontend + FastAPI as a Python serverless function) + **Neon** Postgres |
+
+## What is mocked
+- **Timetables** for 3 trains (12722 Dakshin Express, 12951 Mumbai Rajdhani, 12105 Vidarbha Express): realistic, not official.
+- **Fastest run / shortest halt** per section: estimates (~90–95% of scheduled, plus known slack such as Chandrapur → Ballarshah: 33 min scheduled, ~10–13 min actual). In production these are **learned from the actual times this app collects**; an actual run faster than our "fastest" is already flagged as a learning signal.
+- **Demo journeys** are created relative to the current time so the demo works at any hour. *Reset demo journeys* archives old runs (never deletes them) and starts new ones. After `DEMO_AUTO_RESET_MINUTES` (default 60, `0` = off) without any recorded activity, the next visit to a train list or station board does this automatically. A unique row in `demo_refreshes` makes sure only one request refreshes, even with several serverless instances.
+- **Users** are seeded. Passengers can self-register; operators are created by the railway.
+- **Connectivity:** operators are assumed online; an offline queue is future work.
+
+## Run locally
+```bash
+# backend (SQLite, demo data created automatically)
+cd backend
+python3.13 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest -q                                  # engine, validation and API tests
+DATABASE_URL= uvicorn app.main:app --reload --port 8000   # empty DATABASE_URL = local SQLite even if .env points at Neon
+
+# frontend (new terminal)
+cd frontend
+npm install
+npm run dev                                # http://localhost:5173
+```
+
+## Deploy (Vercel + Neon)
+1. Create a Neon project; copy the **pooled** and **direct** connection strings.
+2. Put them in `.env` as `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct), plus a `JWT_SECRET`.
+3. `cd backend && python -m scripts.init_db` creates tables, append-only triggers and demo data in Neon.
+4. Import the GitHub repo in Vercel (or run `vercel --prod` from the repo root). Set env vars `DATABASE_URL` (pooled), `JWT_SECRET`, `ENVIRONMENT=production` (optional: `DEMO_AUTO_RESET_MINUTES`). Deploy.
+   - After a schema change, run `python -m scripts.init_db` again. It only adds missing tables and never drops data.
+   - `vercel.json` builds the frontend, routes `/api/*` to `api/index.py` (FastAPI), and pins the function to `sin1` (Singapore) next to the Neon database (`ap-southeast-1`). Change both together.
+   - `.vercelignore` keeps `.env` and local files out of CLI uploads.
+   - `"framework": null` in `vercel.json` forces the **Other** preset. Vercel otherwise auto-detects FastAPI and routes every request (including the frontend) to the Python app with the rewritten path, so everything returns 404.
+
+## API (all under `/api`, JWT bearer auth)
+| Method | Path | Who |
+|---|---|---|
+| POST | `/auth/login`, `/auth/register`; GET `/auth/me` | anyone |
+| GET | `/runs`, `/runs/{id}`, `/runs/{id}/trail`, `/runs/{id}/stops/{seq}/history?kind=arr` | any logged-in user |
+| GET | `/stations?q=`, `/stations/{code}/board` | any logged-in user |
+| GET | `/operator/runs` | operator (own) / admin (all) |
+| POST | `/operator/runs/{id}/preview` (no write), `/operator/runs/{id}/events` | assigned operator / admin |
+| POST | `/admin/demo/reset` | operator / admin |
+
+## Product metrics we would track
+- ETA error at 60 minutes before arrival (forecast vs actual)
+- Time from operator tap to passenger screen (< 10 s)
+- Operator effort: taps per station (target ≤ 2)
+- Share of stations with a crew update; share of estimates that needed review
+
+## Roadmap
+Offline queue for operators · passenger notifications ("your train is now 40 min late") · learn fastest-run times from collected actuals · station-master persona · cross-train conflicts (platform/track capacity) · GPS/RTIS feed as an extra sensor.
