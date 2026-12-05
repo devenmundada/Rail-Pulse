@@ -8,7 +8,7 @@ import {
   RotateCcw, TrainFront, TriangleAlert,
 } from "lucide-react";
 import { useAuth } from "../auth";
-import { addMinutes, ago, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
+import { addMinutes, ago, dayLabel, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
 import { StopHistorySheet, Trail } from "../components/history";
 import { RouteTimeline } from "../components/route";
 import {
@@ -46,6 +46,7 @@ export default function OperatorConsole() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [showDone, setShowDone] = useState(false);
+  const [pick, setPick] = useState(null);           // a tapped time: {stop, kind}
   const [pending, setPending] = useState(null);      // a big-button tap waiting out its undo window
   const [secondsLeft, setSecondsLeft] = useState(0);
   const pendingRef = useRef(null);
@@ -230,12 +231,11 @@ export default function OperatorConsole() {
             <Card className="overflow-hidden p-0"><RouteTimeline run={v} onPick={setHistoryStop} /></Card>
           ) : (
             <>
+              {!archived && <p className="mb-2 text-sm text-slate-600">Tap a time to confirm it or change it.</p>}
               <Card className="overflow-hidden p-0">
                 {upcoming.map((s, i) => (
-                  <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} busy={busy} readOnly={archived}
-                    onEdit={(kind) => setSheet({ stop: s, kind, mode: "estimate" })}
-                    onConfirm={(kind) => send({ event_type: "CONFIRM", kind, stop_seq: s.seq }, `Confirmed ${s.name} ${hhmm(s[kind].value)}`)}
-                    onHistory={() => setHistoryStop(s)} />
+                  <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} readOnly={archived}
+                    onPick={(kind) => setPick({ stop: s, kind })} onHistory={() => setHistoryStop(s)} />
                 ))}
               </Card>
               {done.length > 0 && (
@@ -288,54 +288,113 @@ export default function OperatorConsole() {
             setSheet(null);
           }} />
       )}
+      {pick && (
+        <TimeActionSheet pick={pick} busy={busy} onClose={() => setPick(null)}
+          onConfirm={async () => {
+            const { stop, kind } = pick;
+            if (await send({ event_type: "CONFIRM", kind, stop_seq: stop.seq }, `Confirmed ${stop.name} ${hhmm(stop[kind].value)}`)) setPick(null);
+          }}
+          onChange={() => { setSheet({ stop: pick.stop, kind: pick.kind, mode: "estimate" }); setPick(null); }}
+          onHistory={() => { setHistoryStop(pick.stop); setPick(null); }} />
+      )}
       <StopHistorySheet runId={id} stop={historyStop} onClose={() => setHistoryStop(null)} />
     </Layout>
   );
 }
 
-function StationRow({ stop: s, isNext, busy, readOnly, onEdit, onConfirm, onHistory }) {
+function StationRow({ stop: s, isNext, readOnly, onPick, onHistory }) {
   return (
     <div className={`border-b border-slate-100 px-4 py-3 last:border-0 ${isNext ? "bg-blue-50/60" : ""}`}>
-      <button onClick={onHistory} className="flex items-center gap-2 text-left">
-        <span className="font-semibold">{s.name}</span> <span className="text-xs text-slate-500">{s.code}</span>
-        <span className="inline-flex items-center gap-0.5 text-xs font-medium text-[#0b3d91]"><History className="h-3.5 w-3.5" aria-hidden />history</span>
-      </button>
-      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {["arr", "dep"].map((kind) => {
-          const p = s[kind];
-          const sched = kind === "arr" ? s.sched_arr : s.sched_dep;
-          if (!sched) return <div key={kind} className="hidden sm:block" />;
-          const happened = p.source === "ACTUAL";
-          return (
-            <div key={kind} className="rounded-xl bg-slate-50 px-3 py-2">
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
-                <span>{kind === "arr" ? "Arrival" : "Departure"} · sched {hhmm(sched)}</span>
-                <SourceBadge point={p} />
-              </div>
-              <div className="mt-1 flex items-center gap-2">
-                <Time iso={p.value} className="text-xl font-bold" />
-                <DelayChip min={p.delay_min} />
-              </div>
-              {!happened && !readOnly && (
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {p.source !== "OPERATOR" ? (
-                    <button disabled={busy} onClick={() => onConfirm(kind)} title="The calculated time looks right"
-                      aria-label={`Confirm ${what(kind)} ${s.name} ${hhmm(p.value)}`}
-                      className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-sm font-medium">
-                      <Check className="h-4 w-4" aria-hidden /> Confirm
-                    </button>
-                  ) : <span />}
-                  <button onClick={() => onEdit(kind)} aria-label={`Edit ${what(kind)} ${s.name}`}
-                    className="flex h-11 items-center justify-center gap-1.5 rounded-lg bg-[#0b3d91] text-sm font-semibold text-white">
-                    <Pencil className="h-4 w-4" aria-hidden /> Edit
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <span className="font-semibold">{s.name}</span> <span className="text-xs text-slate-500">{s.code}</span>
+          {isNext && <span className="ml-2 rounded-full bg-[#0b3d91] px-2 py-0.5 text-[11px] font-semibold text-white">Next stop</span>}
+        </div>
+        <button onClick={onHistory} aria-label={`How the plan changed at ${s.name}`}
+          className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#0b3d91] hover:bg-blue-50">
+          <History className="h-3.5 w-3.5" aria-hidden /> History
+        </button>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <TimeTile stop={s} kind="arr" readOnly={readOnly} onPick={onPick} />
+        <TimeTile stop={s} kind="dep" readOnly={readOnly} onPick={onPick} />
       </div>
     </div>
+  );
+}
+
+// One time as a tile: "Arrives" (sky) and "Leaves" (indigo) look clearly different. Tap to act.
+function TimeTile({ stop, kind, readOnly, onPick }) {
+  const arr = kind === "arr";
+  const sched = arr ? stop.sched_arr : stop.sched_dep;
+  if (!sched) {
+    return (
+      <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 px-2 text-center text-xs text-slate-500">
+        {arr ? "Journey starts here" : "Journey ends here"}
+      </div>
+    );
+  }
+  const p = stop[kind];
+  const Icon = arr ? ArrowDownToLine : ArrowUpFromLine;
+  const interactive = !readOnly && p.source !== "ACTUAL";
+  const Tag = interactive ? "button" : "div";
+  return (
+    <Tag onClick={interactive ? () => onPick(kind) : undefined}
+      aria-label={interactive ? `${stop.name}: ${arr ? "arrives" : "leaves"} ${hhmm(p.value)}. Tap to confirm or change.` : undefined}
+      className={`w-full rounded-xl border-l-4 px-3 py-2 text-left ${arr ? "border-sky-500 bg-sky-50" : "border-indigo-500 bg-indigo-50"} ${
+        interactive ? "transition hover:shadow-md active:scale-[0.99]" : ""}`}>
+      <div className={`flex items-center justify-between text-xs font-semibold uppercase tracking-wide ${arr ? "text-sky-800" : "text-indigo-800"}`}>
+        <span className="flex items-center gap-1"><Icon className="h-3.5 w-3.5" aria-hidden />{arr ? "Arrives" : "Leaves"}</span>
+        {interactive && <ChevronRight className="h-4 w-4 opacity-60" aria-hidden />}
+      </div>
+      <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1">
+        <span className="tabular text-2xl font-bold">{hhmm(p.value)}</span>
+        {dayLabel(p.value) && <span className="text-xs text-slate-500">{dayLabel(p.value)}</span>}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+        <DelayChip min={p.delay_min} /><span>sched {hhmm(sched)}</span>
+      </div>
+      {/* Only flag what isn't the default "calculated" time, to keep the list quiet. */}
+      {(p.source === "OPERATOR" || p.source === "ACTUAL" || p.clock_adjusted || p.needs_review) && (
+        <div className="mt-1.5"><SourceBadge point={p} /></div>
+      )}
+    </Tag>
+  );
+}
+
+// What can I do with this time? One clear choice at a time, big buttons.
+function TimeActionSheet({ pick, busy, onClose, onConfirm, onChange, onHistory }) {
+  const { stop, kind } = pick;
+  const p = stop[kind];
+  const arr = kind === "arr";
+  const sched = arr ? stop.sched_arr : stop.sched_dep;
+  const mine = p.source === "OPERATOR";
+  return (
+    <Sheet open title={`${stop.name} · ${arr ? "arrives" : "leaves"}`} onClose={onClose}>
+      <div className={`rounded-xl border-l-4 p-3 ${arr ? "border-sky-500 bg-sky-50" : "border-indigo-500 bg-indigo-50"}`}>
+        <div className="text-sm text-slate-700">{mine ? "Your estimate" : p.clock_adjusted ? "No update yet (moved to now)" : "Calculated by the system"}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <Time iso={p.value} className="text-4xl font-bold" /><DelayChip min={p.delay_min} big />
+        </div>
+        <div className="mt-1 text-sm text-slate-700">Scheduled {hhmm(sched)}</div>
+      </div>
+      <div className="mt-4 grid gap-2">
+        {!mine && (
+          <button disabled={busy} onClick={onConfirm}
+            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#0b3d91] font-semibold text-white disabled:opacity-60">
+            <Check className="h-5 w-5" aria-hidden /> Looks right ({hhmm(p.value)})
+          </button>
+        )}
+        <button onClick={onChange}
+          className={`flex h-12 items-center justify-center gap-2 rounded-xl font-semibold ${mine ? "bg-[#0b3d91] text-white" : "border-2 border-[#0b3d91] text-[#0b3d91]"}`}>
+          <Pencil className="h-5 w-5" aria-hidden /> {mine ? "Change your estimate" : "Change this time"}
+        </button>
+        <button onClick={onHistory} className="flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-100">
+          <History className="h-4 w-4" aria-hidden /> See how this time changed
+        </button>
+      </div>
+      {!mine && <p className="mt-2 text-center text-xs text-slate-600">"Looks right" tells passengers the crew checked this time.</p>}
+    </Sheet>
   );
 }
 

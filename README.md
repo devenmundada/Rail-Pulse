@@ -29,7 +29,7 @@ Every day, millions of Indian Railways passengers wait without knowing when thei
 | Train manager, 12105 Vidarbha Express | `op.vidarbha@railpulse.demo` | Update **only** 12105 |
 | Admin | `admin@railpulse.demo` | Update any train, reset demo |
 
-**Best demo:** open two windows side by side (or one normal and one private window). Log in as `op.dakshin` on the left and as `passenger` on the right (open 12722). Tap **Arrived at Agra** (you get 5 seconds to **Undo**), then **Departed from Agra**. A **next station check** appears ("Expected arrival at Jhansi 00:54 · Looks right / Change"). Press **Change**, or **Edit** the Jhansi arrival with a reason and watch the impact preview:
+**Best demo:** open two windows side by side (or one normal and one private window). Log in as `op.dakshin` on the left and as `passenger` on the right (open 12722). Tap **Arrived at Agra** (you get 5 seconds to **Undo**), then **Departed from Agra**. A **next station check** appears ("Expected arrival at Jhansi 00:54 · Looks right / Change"). Press **Change**, or tap any upcoming time ("Arrives" / "Leaves" tiles) and choose **Change this time** for the Jhansi arrival with a reason and watch the impact preview:
 - **+20 min**: only Jhansi changes. The timetable has 49 min of spare time before Nagpur, so the train makes it up (the preview says so).
 - **+60 min**: the delay cascades to Itarsi and Nagpur (Nagpur about 11 min late).
 
