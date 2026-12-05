@@ -57,9 +57,9 @@ ROUTES = {
 
 USERS = [
     ("admin@railpulse.demo", "Control Room Admin", ADMIN),
-    ("op.dakshin@railpulse.demo", "R. Sharma (Loco Pilot, 12722)", OPERATOR),
+    ("op.dakshin@railpulse.demo", "R. Sharma (Train Manager, 12722)", OPERATOR),
     ("op.rajdhani@railpulse.demo", "S. Iyer (Train Manager, 12951)", OPERATOR),
-    ("op.vidarbha@railpulse.demo", "A. Khan (Loco Pilot, 12105)", OPERATOR),
+    ("op.vidarbha@railpulse.demo", "A. Khan (Train Manager, 12105)", OPERATOR),
     ("passenger@railpulse.demo", "Priya (Passenger)", PASSENGER),
 ]
 OPERATOR_FOR = {"12722": "op.dakshin@railpulse.demo", "12951": "op.rajdhani@railpulse.demo",
@@ -102,6 +102,11 @@ def create_demo_runs(db: Session, now: datetime | None = None) -> list[int]:
     """
     now = aware(now) or utcnow()
     now = now.replace(second=0, microsecond=0)
+    # Keep the demo accounts' display names in line with USERS (users is mutable reference data).
+    for email, name, _role in USERS:
+        user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if user is not None and user.name != name:
+            user.name = name
     for run in db.execute(select(TrainRun).where(TrainRun.status != "ARCHIVED")).scalars():
         run.status = "ARCHIVED"
     db.commit()

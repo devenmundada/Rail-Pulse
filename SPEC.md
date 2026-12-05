@@ -15,10 +15,10 @@ Passengers can't tell when a delayed train will reach their station. A delay at 
 ## 3. Personas and screens
 **Train operator** (mobile-first, big buttons, minimal typing):
 1. Login → My trains (only assigned runs; admin sees all) → **Run console**
-2. Console: one **big next-action button** ("ARRIVED AT AGRA" / "DEPARTED FROM AGRA", records now; "it happened at a different time…" link); upcoming stations with scheduled / expected / delay chip / source badge, **✓ Confirm** and **Edit**; **needs-review banner** (accept system time or enter new estimate); completed stations with **Correct**; **Trail** tab.
+2. Console: one **big next-action button** ("ARRIVED AT AGRA" / "DEPARTED FROM AGRA", records the tap time after a **5-second Undo** window; nothing is written if undone; "it happened at a different time…" link); right after every departure a **next station check** card ("Expected arrival at Jhansi 00:54 · Looks right (CONFIRM) / Change (estimate)", from `run_view.next_check`); upcoming stations with scheduled / expected / delay chip / source badge, **✓ Confirm** and **Edit**; **needs-review banner** (accept system time or enter new estimate); completed stations with **Correct**; **Trail** tab.
 3. **Edit sheet:** time (IST), quick chips (−5/+5/+10/+15/+30), **reason required**, **live impact preview** ("4 times change: Nagpur 09:00 → 09:15"), Save.
 
-**Passenger** (read-only): login/sign-up → search trains/stations → **Train view** (big "your station: expected HH:MM, X min late, source"; metro-style route line; last crew update + reason; Updates tab = trail; tap a station → **"How the plan changed"** history) → **Station board** (all trains at a station, scheduled vs expected).
+**Passenger** (read-only, **no account needed**; login/sign-up optional): search trains/stations → **Train view** (asks "Where are you getting off?" first, remembered per train; big "your station: expected HH:MM, X min late, source"; metro-style connected route line with the train between stations; last crew update + reason; Updates tab = trail; tap a station → **"How the plan changed"**: plan-vs-actual chart + timeline, ending with a live, unsaved point when only the clock moved the time) → **Station board** (all trains at a station; opening a train pre-selects that station).
 
 ## 4. The cascade rule (implemented in `backend/app/engine/cascade.py`)
 Per stop: scheduled arr/dep (minutes after origin departure), **fastest run** from previous stop, **shortest halt**, commercial flag.
@@ -57,6 +57,9 @@ One forward pass from origin to terminus settles everything (no cross-train depe
 | 16 | Passenger writes / operator edits another train | 403 | API |
 | 17 | Typed minute vs tapped second (e.g. departure typed in the same minute as a tapped arrival) | accepted and kept in order (snapped to the neighbouring record) | validation |
 | 18 | Demo journey archived (manual reset or auto-refresh) | read-only (409 on write), times frozen | demo refresh |
+| 19 | Just departed, next arrival not yet checked | `next_check` offered once while that arrival is still ahead (not once overdue); CONFIRM or OVERRIDE clears it | API + read models |
+| 20 | Expected time moved only by the clock (no report) | history ends with a live, unsaved point equal to the current view | read models |
+| 21 | Guest (no account) | can read everything; any write → 401 | API |
 | — | History tables tampered (UPDATE/DELETE) | DB trigger rejects | API |
 
 **Worked example (must stay true; `test_worked_example_night`):** Dakshin timetable (SPEC numbers in the test): Nagpur expected **09:00 → 09:00 → 09:00 → 09:11 → 09:23 → 09:33 → 09:30 → actual 09:25**, Ballarshah stays **12:00** throughout (Chandrapur–Ballarshah slack), Itarsi→Nagpur actual 270 min < fastest 275 → `faster_than_model`.
@@ -71,7 +74,7 @@ frontend/ (React + Vite + Tailwind)  ──/api──▶  api/index.py (Vercel) 
                                                    services.py  (load → validate → engine → append event + revisions)
                                                    engine/cascade.py (pure)      db.py · models.py · security.py · seed.py
 ```
-Auth: JWT (HS256, 12 h) with role; every write checks role **and** assignment (`security.ensure_can_operate`). Times are UTC in the DB/API; the UI shows IST. Live updates: polling every 5 s (serverless-friendly).
+Auth: JWT (HS256, 12 h) with role; read endpoints are open (an optional token must still be valid); every write checks role **and** assignment (`security.ensure_can_operate`). Times are UTC in the DB/API; the UI shows IST. Live updates: polling every 5 s (serverless-friendly).
 
 ## 8. Rules for changes
 - Keep `engine/cascade.py` pure (no DB, no clock). Add a test for every new rule.

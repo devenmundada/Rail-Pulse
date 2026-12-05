@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { TriangleAlert } from "lucide-react";
 import { useAuth } from "../auth";
 import { ago, usePoll } from "../lib";
 import { Card, DelayAt, ErrorNote, Layout, Spinner } from "../components/ui";
@@ -46,7 +47,7 @@ export default function OperatorHome() {
                   <div className="flex flex-col items-end gap-1">
                     <DelayAt min={r.delay_min} at={r.delay_at} />
                     {r.needs_review_count > 0 && (
-                      <span className="rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">⚠️ {r.needs_review_count} to review</span>
+                      <span className="inline-flex items-center gap-1 rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800"><TriangleAlert className="h-3.5 w-3.5" aria-hidden />{r.needs_review_count} to review</span>
                     )}
                   </div>
                 </div>

@@ -11,17 +11,17 @@ export default function StationBoard() {
 
   return (
     <Layout>
-      <Link to="/" className="text-sm text-[#0b3d91]">← Search</Link>
+      <Link to="/" className="text-sm font-medium text-[#0b3d91]">← Search</Link>
       {loading && !data ? <Spinner /> : error && !data ? <ErrorNote error={error} /> : (
         <>
-          <h1 className="mb-1 mt-1 text-2xl font-bold">{data.station.name} <span className="text-slate-400">{data.station.code}</span></h1>
+          <h1 className="mb-1 mt-1 text-2xl font-bold">{data.station.name} <span className="text-slate-500">{data.station.code}</span></h1>
           <p className="mb-4 text-slate-600">Trains arriving and departing. Updates every 5 seconds.</p>
           <div className="space-y-3">
             {data.trains.map((t) => {
               const s = t.stop;
               const point = s.arr.value ? s.arr : s.dep;
               return (
-                <Link key={t.run_id} to={`/train/${t.run_id}`} className="block">
+                <Link key={t.run_id} to={`/train/${t.run_id}?at=${t.stop.seq}`} className="block">
                   <Card className={`hover:border-[#0b3d91] ${s.passed ? "opacity-60" : ""}`}>
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">

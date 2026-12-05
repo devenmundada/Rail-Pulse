@@ -6,23 +6,34 @@ Indian Railways passengers rarely know when a delayed train will actually arrive
 
 > Where Is My Train tells you where the train is. RailPulse tells you when it will reach *your* station, why, and who said so. And every update teaches the system the real running times.
 
+## Elevator pitch
+Every day, millions of Indian Railways passengers wait without knowing when their train will really reach their station: a delay at Agra may ripple to Nagpur, or be won back where the timetable has spare time. The person who knows best is the crew on the train. **RailPulse gives the train manager a one-tap app** to record arrivals and departures and correct upcoming times. A **cascade engine** recalculates every later station instantly, including time the train can make up, and **passengers see it live, no account needed**. Every change is kept forever with who made it and why, which builds trust today and a dataset for predicting delays tomorrow.
+
+| | |
+|---|---|
+| **Problem** | Arrival times can't be trusted; delays cascade or recover unpredictably; crew knowledge ("this section always runs faster") is never captured. |
+| **Personas** | Train manager (writes, on a moving train, needs speed) · passenger (reads, wants "when at *my* station?"). |
+| **Solution** | Crew-reported milestones + slack-aware cascade engine + next-station check + live passenger view + append-only trail. |
+| **Why now** | The crew is the most trusted source and already knows; every update becomes training data for real prediction. |
+| **Metrics** | ETA error 60 min before arrival · time from tap to passenger screen (< 10 s) · operator taps per station (≤ 2). |
+
 ## Live demo
 - App: **https://rail-pulse-lilac.vercel.app** (Vercel, Singapore region · Neon Postgres, Singapore)
 - Demo password for all accounts: `railpulse123`
 
 | Role | Email | Can do |
 |---|---|---|
-| Passenger | `passenger@railpulse.demo` | Read-only: train view, station board, history |
-| Operator, 12722 Dakshin Express | `op.dakshin@railpulse.demo` | Update **only** 12722 |
-| Operator, 12951 Mumbai Rajdhani | `op.rajdhani@railpulse.demo` | Update **only** 12951 |
-| Operator, 12105 Vidarbha Express | `op.vidarbha@railpulse.demo` | Update **only** 12105 |
+| Passenger | `passenger@railpulse.demo` | Read-only (reading also works **without any account**: "Continue without an account") |
+| Train manager, 12722 Dakshin Express | `op.dakshin@railpulse.demo` | Update **only** 12722 |
+| Train manager, 12951 Mumbai Rajdhani | `op.rajdhani@railpulse.demo` | Update **only** 12951 |
+| Train manager, 12105 Vidarbha Express | `op.vidarbha@railpulse.demo` | Update **only** 12105 |
 | Admin | `admin@railpulse.demo` | Update any train, reset demo |
 
-**Best demo:** open two windows side by side (or one normal and one private window). Log in as `op.dakshin` on the left and as `passenger` on the right (open 12722). Tap **Arrived at Agra**, then **Departed from Agra**, then **Edit** the Jhansi arrival with a reason and watch the impact preview:
+**Best demo:** open two windows side by side (or one normal and one private window). Log in as `op.dakshin` on the left and as `passenger` on the right (open 12722). Tap **Arrived at Agra** (you get 5 seconds to **Undo**), then **Departed from Agra**. A **next station check** appears ("Expected arrival at Jhansi 00:54 · Looks right / Change"). Press **Change**, or **Edit** the Jhansi arrival with a reason and watch the impact preview:
 - **+20 min**: only Jhansi changes. The timetable has 49 min of spare time before Nagpur, so the train makes it up (the preview says so).
 - **+60 min**: the delay cascades to Itarsi and Nagpur (Nagpur about 11 min late).
 
-Within ~5 seconds the passenger screen shows the new times, the reason, and the history of every change (tap a station).
+Within ~5 seconds the passenger screen shows the new times, the reason, and the history of every change (tap a station: timeline plus a plan-vs-actual chart). Passengers are asked for their station first.
 
 > Journeys are created relative to the time of the last reset. If nobody has recorded anything for 60 minutes, the next visit starts fresh journeys automatically (old journeys are archived, never deleted, and become read-only). You can also press **Reset demo journeys** as an operator or admin at any time.
 
@@ -45,7 +56,7 @@ Full rules and every edge case: [SPEC.md](SPEC.md).
 | Backend | Python 3.13, **FastAPI**, SQLAlchemy 2, Pydantic, PyJWT, bcrypt |
 | Engine | Pure Python function `recompute(plan, facts, now)`, no I/O, fully unit-tested |
 | Database | **PostgreSQL** (Neon) in production, SQLite locally; append-only triggers on history tables |
-| Frontend | React 18, Vite, Tailwind CSS 4, React Router; polls every 5 s |
+| Frontend | React 18, Vite, Tailwind CSS 4, React Router 7, lucide icons; polls every 5 s |
 | Hosting | **Vercel** (static frontend + FastAPI as a Python serverless function) + **Neon** Postgres |
 
 ## What is mocked
@@ -84,8 +95,8 @@ npm run dev                                # http://localhost:5173
 | Method | Path | Who |
 |---|---|---|
 | POST | `/auth/login`, `/auth/register`; GET `/auth/me` | anyone |
-| GET | `/runs`, `/runs/{id}`, `/runs/{id}/trail`, `/runs/{id}/stops/{seq}/history?kind=arr` | any logged-in user |
-| GET | `/stations?q=`, `/stations/{code}/board` | any logged-in user |
+| GET | `/runs`, `/runs/{id}`, `/runs/{id}/trail`, `/runs/{id}/stops/{seq}/history?kind=arr` | anyone (no account needed) |
+| GET | `/stations?q=`, `/stations/{code}/board` | anyone (no account needed) |
 | GET | `/operator/runs` | operator (own) / admin (all) |
 | POST | `/operator/runs/{id}/preview` (no write), `/operator/runs/{id}/events` | assigned operator / admin |
 | POST | `/admin/demo/reset` | operator / admin |

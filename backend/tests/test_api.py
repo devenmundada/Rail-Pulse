@@ -28,8 +28,30 @@ def dakshin_id(client, headers):
     return next(r["id"] for r in runs if r["train"]["number"] == "12722")
 
 
-def test_requires_login(client):
-    assert client.get("/api/runs").status_code == 401
+def test_guest_can_read_but_must_log_in_to_write(client):
+    runs = client.get("/api/runs")
+    assert runs.status_code == 200 and runs.json()                       # no account needed to read
+    run_id = runs.json()[0]["id"]
+    assert client.get(f"/api/runs/{run_id}").status_code == 200
+    assert client.get("/api/stations/NGP/board").status_code == 200
+    r = client.post(f"/api/operator/runs/{run_id}/events", json={"event_type": "ACTUAL", "kind": "arr", "stop_seq": 2})
+    assert r.status_code == 401                                          # writes still need a login
+    assert client.get("/api/runs", headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+
+
+def test_next_station_check_after_departure(client):
+    h = login(client, "op.vidarbha@railpulse.demo")
+    run_id = next(r["id"] for r in client.get("/api/runs", headers=h).json() if r["train"]["number"] == "12105")
+    assert client.get(f"/api/runs/{run_id}", headers=h).json()["next_check"] is None   # not departed yet
+    r = client.post(f"/api/operator/runs/{run_id}/events", headers=h,
+                    json={"event_type": "ACTUAL", "kind": "dep", "stop_seq": 1})
+    check = r.json()["run"]["next_check"]
+    assert check["name"] == "Kalyan Jn" and check["after"] == "Mumbai CSMT" and check["value"]
+    r = client.post(f"/api/operator/runs/{run_id}/events", headers=h,      # "Looks right"
+                    json={"event_type": "CONFIRM", "kind": "arr", "stop_seq": check["seq"]})
+    assert r.status_code == 200 and r.json()["run"]["next_check"] is None
+    trail = client.get(f"/api/runs/{run_id}/trail", headers=h).json()
+    assert trail[0]["type"] == "CONFIRM" and trail[0]["station"] == "Kalyan Jn"
 
 
 def test_wrong_password(client):

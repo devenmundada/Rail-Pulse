@@ -1,16 +1,24 @@
-// Operator: the run console. One big button for the next thing that happens,
-// estimates with an impact preview before saving, and the full trail.
-import { useEffect, useMemo, useRef, useState } from "react";
+// Operator: the run console. One big button for the next thing that happens (with a few seconds to
+// undo), a check of the next station right after every departure, estimates with an impact preview
+// before saving, and the full trail.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import {
+  ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, ChevronLeft, ChevronRight, Flag, History, Pencil,
+  RotateCcw, TrainFront, TriangleAlert,
+} from "lucide-react";
 import { useAuth } from "../auth";
 import { addMinutes, ago, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
 import { StopHistorySheet, Trail } from "../components/history";
-import { ArchivedNote, Card, DelayAt, DelayChip, ErrorNote, Layout, Sheet, SourceBadge, Spinner, Time } from "../components/ui";
+import {
+  ArchivedNote, Card, DelayAt, DelayChip, ErrorNote, Layout, Sheet, Skeleton, SourceBadge, Time, Toast,
+} from "../components/ui";
 
 const REASONS = [
   "Signal / track occupied", "Speed restriction", "Waiting for crossing / precedence", "Loco or coach issue",
   "Weather / fog", "Extra halt (passengers, medical)", "Making up time", "Other",
 ];
+const UNDO_SECONDS = 5;
 
 function nextAction(stops) {
   for (let i = 0; i < stops.length; i++) {
@@ -23,6 +31,7 @@ function nextAction(stops) {
 
 const label = (kind, name) => (kind === "arr" ? `Arrived at ${name}` : `Departed from ${name}`);
 const changedText = (n) => (n ? `${n} expected time${n === 1 ? "" : "s"} updated` : "no other times changed");
+const what = (kind) => (kind === "arr" ? "arrival at" : "departure from");
 
 export default function OperatorConsole() {
   const { id } = useParams();
@@ -36,6 +45,9 @@ export default function OperatorConsole() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [showDone, setShowDone] = useState(false);
+  const [pending, setPending] = useState(null);      // a big-button tap waiting out its undo window
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const pendingRef = useRef(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -46,7 +58,7 @@ export default function OperatorConsole() {
   const v = run.data;
   const action = useMemo(() => (v ? nextAction(v.stops) : null), [v]);
 
-  async function send(body, doneText) {
+  const send = useCallback(async (body, doneText) => {
     setBusy(true);
     setError(null);
     try {
@@ -61,117 +73,208 @@ export default function OperatorConsole() {
     } finally {
       setBusy(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [call, id]);
+
+  // Big button: keep the exact tap time, wait UNDO_SECONDS, then record (Undo cancels; nothing is written).
+  const commitPending = useCallback(() => {
+    const p = pendingRef.current;
+    if (!p) return;
+    clearInterval(p.timer);
+    pendingRef.current = null;
+    setPending(null);
+    send({ event_type: "ACTUAL", kind: p.kind, stop_seq: p.stop.seq, value_time: p.at, client_event_id: p.clientId },
+      `${label(p.kind, p.stop.name)} at ${hhmm(p.at)}`);
+  }, [send]);
+
+  function tapBigButton() {
+    if (pendingRef.current || !action) return;
+    const p = { ...action, at: new Date().toISOString(), clientId: newId(), deadline: Date.now() + UNDO_SECONDS * 1000 };
+    p.timer = setInterval(() => {
+      const left = Math.ceil((p.deadline - Date.now()) / 1000);
+      if (left <= 0) commitPending();
+      else setSecondsLeft(left);
+    }, 250);
+    pendingRef.current = p;
+    setSecondsLeft(UNDO_SECONDS);
+    setPending(p);
+    setToast(null);
   }
 
-  if (run.loading && !v) return <Layout><Spinner /></Layout>;
-  if (run.error && !v) return <Layout><ErrorNote error={run.error} /></Layout>;
+  function undo() {
+    const p = pendingRef.current;
+    if (!p) return;
+    clearInterval(p.timer);
+    pendingRef.current = null;
+    setPending(null);
+    setToast(`Not recorded: ${label(p.kind, p.stop.name).toLowerCase()}`);
+  }
+
+  // Leaving the page during the undo window still records the tap.
+  useEffect(() => () => { if (pendingRef.current) commitPending(); }, [commitPending]);
+
+  if (run.loading && !v) return <Layout wide><Skeleton rows={4} /></Layout>;
+  if (run.error && !v) return <Layout wide><ErrorNote error={run.error} /></Layout>;
 
   const firstOpen = v.stops.findIndex((s) => !s.passed);
   const done = v.stops.filter((s) => s.passed);
   const upcoming = v.stops.filter((s) => !s.passed);
   const archived = v.status === "ARCHIVED";   // demo restarted: read-only
   const reviews = archived ? [] : v.stops.flatMap((s) => ["arr", "dep"].filter((k) => s[k].needs_review).map((k) => ({ stop: s, kind: k })));
+  const check = !archived && !pending ? v.next_check : null;
+  const checkStop = check && v.stops.find((s) => s.seq === check.seq);
 
   return (
-    <Layout>
-      <Link to="/operator" className="text-sm text-[#0b3d91]">← My trains</Link>
-      <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold">{v.train.number} · {v.train.name}</h1>
-          <div className="text-slate-600">{v.position}</div>
-          <div className="text-xs text-slate-500">
-            {v.last_update ? <>Last update {ago(v.last_update.at)} by {v.last_update.by}</> : "No updates yet"}
-          </div>
-        </div>
-        <DelayAt min={v.delay_min} at={v.delay_at} big />
-      </div>
-
-      {/* Floats over the page so the big button never moves under the operator's thumb. */}
-      {toast && (
-        <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-40 mx-auto max-w-md px-4">
-          <div className="rounded-xl bg-emerald-600 px-4 py-3 font-medium text-white shadow-lg">✅ {toast}</div>
-        </div>
-      )}
-      <div className="mt-3"><ErrorNote error={error} /></div>
-
-      {/* Needs review: an earlier estimate has become impossible */}
-      {reviews.map(({ stop, kind }) => (
-        <Card key={`${stop.seq}${kind}`} className="mt-3 border-orange-300 bg-orange-50">
-          <div className="font-semibold text-orange-900">⚠️ Your estimate for {kind === "arr" ? "arrival at" : "departure from"} {stop.name} is no longer possible</div>
-          <div className="text-sm text-orange-900">
-            You said <b className="tabular">{hhmm(stop[kind].override_value)}</b>; based on the latest times the system now expects{" "}
-            <b className="tabular">{hhmm(stop[kind].value)}</b>.
-          </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button disabled={busy} onClick={() => send({ event_type: "CONFIRM", kind, stop_seq: stop.seq }, `Accepted ${hhmm(stop[kind].value)} for ${stop.name}`)}
-              className="rounded-lg bg-orange-600 px-3 py-1.5 text-sm font-semibold text-white">Accept {hhmm(stop[kind].value)}</button>
-            <button onClick={() => setSheet({ stop, kind, mode: "estimate" })} className="rounded-lg border border-orange-400 px-3 py-1.5 text-sm">Enter a new estimate</button>
-          </div>
-        </Card>
-      ))}
-
-      {/* The one big button */}
-      {archived ? <ArchivedNote to="/operator" label="Open today's run" /> : action ? (
-        <div className="mt-4">
-          <button disabled={busy}
-            onClick={() => send({ event_type: "ACTUAL", kind: action.kind, stop_seq: action.stop.seq }, `${label(action.kind, action.stop.name)} at ${hhmm(new Date().toISOString())}`)}
-            className="w-full rounded-2xl bg-[#0b3d91] px-5 py-5 text-left text-white shadow-lg active:scale-[0.99] disabled:opacity-60">
-            <div className="text-xs uppercase tracking-wider text-white/70">Tap when it happens</div>
-            <div className="text-2xl font-bold">{action.kind === "arr" ? "🛬" : "🛫"} {label(action.kind, action.stop.name).toUpperCase()}</div>
-            <div className="text-sm text-white/80">
-              Records the time now · expected <span className="tabular">{hhmm(action.stop[action.kind].value)}</span>
+    <Layout wide>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        {/* Left: what the operator does next (stays in view on desktop) */}
+        <section className="lg:sticky lg:top-20 lg:self-start">
+          <Link to="/operator" className="inline-flex items-center gap-1 text-sm font-medium text-[#0b3d91]">
+            <ChevronLeft className="h-4 w-4" aria-hidden /> My trains
+          </Link>
+          <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">{v.train.number} · {v.train.name}</h1>
+              <div className="flex items-center gap-1.5 text-slate-700"><TrainFront className="h-4 w-4" aria-hidden />{v.position}</div>
+              <div className="text-xs text-slate-600">
+                {v.last_update ? <>Last update {ago(v.last_update.at)} by {v.last_update.by}</> : "No updates yet"}
+              </div>
             </div>
-          </button>
-          <button onClick={() => setSheet({ stop: action.stop, kind: action.kind, mode: "actual" })}
-            className="mt-2 text-sm text-[#0b3d91] underline">It happened at a different time…</button>
-        </div>
-      ) : (
-        <Card className="mt-4 bg-emerald-50 text-emerald-900">🏁 Journey complete. Thank you!</Card>
-      )}
+            <DelayAt min={v.delay_min} at={v.delay_at} big />
+          </div>
 
-      <div className="mb-3 mt-6 flex gap-2">
-        {[["stations", "Upcoming stations"], ["trail", "Trail (who changed what)"]].map(([k, t]) => (
-          <button key={k} onClick={() => setTab(k)}
-            className={`rounded-full px-4 py-1.5 text-sm font-medium ${tab === k ? "bg-[#0b3d91] text-white" : "border bg-white"}`}>{t}</button>
-        ))}
-      </div>
+          <div className="mt-3"><ErrorNote error={error} /></div>
 
-      {tab === "trail" ? <Card><Trail items={trail.data} /></Card> : (
-        <>
-          <Card className="p-0">
-            {upcoming.map((s, i) => (
-              <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} busy={busy} readOnly={archived}
-                onEdit={(kind) => setSheet({ stop: s, kind, mode: "estimate" })}
-                onConfirm={(kind) => send({ event_type: "CONFIRM", kind, stop_seq: s.seq }, `Confirmed ${s.name} ${hhmm(s[kind].value)}`)}
-                onHistory={() => setHistoryStop(s)} />
-            ))}
-          </Card>
-          {done.length > 0 && (
-            <div className="mt-4">
-              <button onClick={() => setShowDone(!showDone)} className="text-sm font-medium text-slate-600">
-                {showDone ? "▼" : "▶"} Completed stations ({done.length})
-              </button>
-              {showDone && (
-                <Card className="mt-2 p-0">
-                  {done.map((s) => (
-                    <div key={s.seq} className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-2 text-sm">
-                      <button onClick={() => setHistoryStop(s)} className="text-left font-medium">{s.name}</button>
-                      <div className="flex items-center gap-3">
-                        {s.arr.value && <span>arr <b className="tabular">{hhmm(s.arr.value)}</b></span>}
-                        {s.dep.value && <span>dep <b className="tabular">{hhmm(s.dep.value)}</b></span>}
-                        {!archived && (
-                          <button onClick={() => setSheet({ stop: s, kind: s.dep.value ? "dep" : "arr", mode: "correct" })}
-                            className="rounded border px-2 py-0.5 text-xs">Correct</button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </Card>
-              )}
-            </div>
+          {/* Right after a departure: is the next station's expected time right? */}
+          {check && checkStop && (
+            <Card className="mt-3 border-[#0b3d91]/30 bg-blue-50">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#0b3d91]">Left {check.after} · next station check</div>
+              <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <div className="text-sm text-slate-700">Expected arrival at <b>{check.name}</b></div>
+                  <Time iso={check.value} className="text-3xl font-bold" />
+                </div>
+                <DelayChip min={check.delay_min} big />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button disabled={busy}
+                  onClick={() => send({ event_type: "CONFIRM", kind: "arr", stop_seq: check.seq }, `Confirmed ${check.name} ${hhmm(check.value)}`)}
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#0b3d91] font-semibold text-white disabled:opacity-60">
+                  <Check className="h-5 w-5" aria-hidden /> Looks right
+                </button>
+                <button onClick={() => setSheet({ stop: checkStop, kind: "arr", mode: "estimate" })}
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl border-2 border-[#0b3d91] bg-white font-semibold text-[#0b3d91]">
+                  <Pencil className="h-5 w-5" aria-hidden /> Change
+                </button>
+              </div>
+            </Card>
           )}
-        </>
-      )}
+
+          {/* Needs review: an earlier estimate has become impossible */}
+          {reviews.map(({ stop, kind }) => (
+            <Card key={`${stop.seq}${kind}`} className="mt-3 border-orange-300 bg-orange-50">
+              <div className="flex items-start gap-2 font-semibold text-orange-900">
+                <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+                Your estimate for {what(kind)} {stop.name} is no longer possible
+              </div>
+              <div className="text-sm text-orange-900">
+                You said <b className="tabular">{hhmm(stop[kind].override_value)}</b>; based on the latest times the system now expects{" "}
+                <b className="tabular">{hhmm(stop[kind].value)}</b>.
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button disabled={busy} onClick={() => send({ event_type: "CONFIRM", kind, stop_seq: stop.seq }, `Accepted ${hhmm(stop[kind].value)} for ${stop.name}`)}
+                  className="h-11 rounded-xl bg-orange-600 px-3 text-sm font-semibold text-white">Accept {hhmm(stop[kind].value)}</button>
+                <button onClick={() => setSheet({ stop, kind, mode: "estimate" })}
+                  className="h-11 rounded-xl border-2 border-orange-400 bg-white px-3 text-sm font-semibold text-orange-900">New estimate</button>
+              </div>
+            </Card>
+          ))}
+
+          {/* The one big button */}
+          {archived ? <ArchivedNote to="/operator" label="Open today's run" /> : action ? (
+            <div className="mt-4">
+              <button disabled={busy || !!pending} onClick={tapBigButton}
+                className="w-full rounded-2xl bg-[#0b3d91] px-5 py-5 text-left text-white shadow-lg transition active:scale-[0.99] disabled:opacity-60">
+                <div className="text-xs font-medium uppercase tracking-wider text-white/75">
+                  {pending ? `Recording in ${secondsLeft} s…` : "Tap when it happens"}
+                </div>
+                <div className="mt-0.5 flex items-center gap-2 text-2xl font-bold">
+                  {action.kind === "arr" ? <ArrowDownToLine className="h-7 w-7 shrink-0" aria-hidden /> : <ArrowUpFromLine className="h-7 w-7 shrink-0" aria-hidden />}
+                  {label(action.kind, action.stop.name).toUpperCase()}
+                </div>
+                <div className="text-sm text-white/85">
+                  Records the time now · expected <span className="tabular">{hhmm(action.stop[action.kind].value)}</span>
+                </div>
+              </button>
+              <button onClick={() => setSheet({ stop: action.stop, kind: action.kind, mode: "actual" })}
+                className="mt-2 py-1 text-sm font-medium text-[#0b3d91] underline">It happened at a different time…</button>
+            </div>
+          ) : (
+            <Card className="mt-4 flex items-center gap-2 bg-emerald-50 font-medium text-emerald-900">
+              <Flag className="h-5 w-5" aria-hidden /> Journey complete. Thank you!
+            </Card>
+          )}
+        </section>
+
+        {/* Right: the stations and the trail */}
+        <section>
+          <div className="mb-3 flex gap-2" role="tablist">
+            {[["stations", "Upcoming stations"], ["trail", "Trail (who changed what)"]].map(([k, t]) => (
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+                className={`rounded-full px-4 py-2 text-sm font-medium ${tab === k ? "bg-[#0b3d91] text-white" : "border border-slate-300 bg-white"}`}>{t}</button>
+            ))}
+          </div>
+
+          {tab === "trail" ? <Card><Trail items={trail.data} /></Card> : (
+            <>
+              <Card className="overflow-hidden p-0">
+                {upcoming.map((s, i) => (
+                  <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} busy={busy} readOnly={archived}
+                    onEdit={(kind) => setSheet({ stop: s, kind, mode: "estimate" })}
+                    onConfirm={(kind) => send({ event_type: "CONFIRM", kind, stop_seq: s.seq }, `Confirmed ${s.name} ${hhmm(s[kind].value)}`)}
+                    onHistory={() => setHistoryStop(s)} />
+                ))}
+              </Card>
+              {done.length > 0 && (
+                <div className="mt-4">
+                  <button onClick={() => setShowDone(!showDone)} aria-expanded={showDone}
+                    className="flex items-center gap-1 py-1 text-sm font-medium text-slate-700">
+                    {showDone ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronRight className="h-4 w-4" aria-hidden />}
+                    Completed stations ({done.length})
+                  </button>
+                  {showDone && (
+                    <Card className="mt-2 p-0">
+                      {done.map((s) => (
+                        <div key={s.seq} className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
+                          <button onClick={() => setHistoryStop(s)} className="text-left font-medium">{s.name}</button>
+                          <div className="flex items-center gap-3">
+                            {s.arr.value && <span>arr <b className="tabular">{hhmm(s.arr.value)}</b></span>}
+                            {s.dep.value && <span>dep <b className="tabular">{hhmm(s.dep.value)}</b></span>}
+                            {!archived && (
+                              <button onClick={() => setSheet({ stop: s, kind: s.dep.value ? "dep" : "arr", mode: "correct" })}
+                                className="h-9 rounded-lg border border-slate-300 px-3 text-xs font-medium">Correct</button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </Card>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+
+      {pending ? (
+        <Toast action={
+          <button onClick={undo} className="flex h-10 items-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-slate-900">
+            <RotateCcw className="h-4 w-4" aria-hidden /> Undo
+          </button>
+        }>
+          {label(pending.kind, pending.stop.name)} {hhmm(pending.at)} · saving in {secondsLeft} s
+        </Toast>
+      ) : toast && <Toast>{toast}</Toast>}
 
       {sheet && (
         <EditSheet runId={id} sheet={sheet} stops={v.stops} onClose={() => setSheet(null)}
@@ -189,42 +292,42 @@ export default function OperatorConsole() {
 
 function StationRow({ stop: s, isNext, busy, readOnly, onEdit, onConfirm, onHistory }) {
   return (
-    <div className={`border-b border-slate-100 px-4 py-3 ${isNext ? "bg-blue-50/50" : ""}`}>
-      <div className="flex items-center justify-between">
-        <button onClick={onHistory} className="text-left">
-          <span className="font-semibold">{s.name}</span> <span className="text-xs text-slate-400">{s.code}</span>
-          <span className="ml-2 text-xs text-[#0b3d91] underline">history</span>
-        </button>
-      </div>
-      <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
+    <div className={`border-b border-slate-100 px-4 py-3 last:border-0 ${isNext ? "bg-blue-50/60" : ""}`}>
+      <button onClick={onHistory} className="flex items-center gap-2 text-left">
+        <span className="font-semibold">{s.name}</span> <span className="text-xs text-slate-500">{s.code}</span>
+        <span className="inline-flex items-center gap-0.5 text-xs font-medium text-[#0b3d91]"><History className="h-3.5 w-3.5" aria-hidden />history</span>
+      </button>
+      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
         {["arr", "dep"].map((kind) => {
           const p = s[kind];
           const sched = kind === "arr" ? s.sched_arr : s.sched_dep;
           if (!sched) return <div key={kind} className="hidden sm:block" />;
           const happened = p.source === "ACTUAL";
           return (
-            <div key={kind} className="rounded-lg bg-slate-50 px-3 py-2">
-              <div className="flex items-center justify-between text-xs text-slate-500">
+            <div key={kind} className="rounded-xl bg-slate-50 px-3 py-2">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                 <span>{kind === "arr" ? "Arrival" : "Departure"} · sched {hhmm(sched)}</span>
                 <SourceBadge point={p} />
               </div>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2">
-                  <Time iso={p.value} className="text-xl font-bold" />
-                  <DelayChip min={p.delay_min} />
-                </span>
-                {!happened && !readOnly && (
-                  <span className="flex gap-1">
-                    {p.source !== "OPERATOR" && (
-                      <button disabled={busy} onClick={() => onConfirm(kind)} title="The calculated time looks right"
-                        aria-label={`Confirm ${kind === "arr" ? "arrival at" : "departure from"} ${s.name} ${hhmm(p.value)}`}
-                        className="rounded-lg border px-2 py-1 text-sm">✓</button>
-                    )}
-                    <button onClick={() => onEdit(kind)} aria-label={`Edit ${kind === "arr" ? "arrival at" : "departure from"} ${s.name}`}
-                      className="rounded-lg bg-[#0b3d91] px-3 py-1 text-sm font-medium text-white">Edit</button>
-                  </span>
-                )}
+              <div className="mt-1 flex items-center gap-2">
+                <Time iso={p.value} className="text-xl font-bold" />
+                <DelayChip min={p.delay_min} />
               </div>
+              {!happened && !readOnly && (
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {p.source !== "OPERATOR" ? (
+                    <button disabled={busy} onClick={() => onConfirm(kind)} title="The calculated time looks right"
+                      aria-label={`Confirm ${what(kind)} ${s.name} ${hhmm(p.value)}`}
+                      className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-sm font-medium">
+                      <Check className="h-4 w-4" aria-hidden /> Confirm
+                    </button>
+                  ) : <span />}
+                  <button onClick={() => onEdit(kind)} aria-label={`Edit ${what(kind)} ${s.name}`}
+                    className="flex h-11 items-center justify-center gap-1.5 rounded-lg bg-[#0b3d91] text-sm font-semibold text-white">
+                    <Pencil className="h-4 w-4" aria-hidden /> Edit
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}
@@ -271,8 +374,8 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
     setSaving(true);
     try {
       const res = await call(`/api/operator/runs/${runId}/events`, { method: "POST", body: { ...body, client_event_id: clientId.current } });
-      const what = mode === "estimate" ? "Estimate saved" : mode === "correct" ? "Correction saved" : "Recorded";
-      onSaved(res, `${what}: ${stop.name} ${hhmm(body.value_time)}`);
+      const verb = mode === "estimate" ? "Estimate saved" : mode === "correct" ? "Correction saved" : "Recorded";
+      onSaved(res, `${verb}: ${stop.name} ${hhmm(body.value_time)}`);
     } catch (e) {
       setError(e);
     } finally {
@@ -293,31 +396,31 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
           {["arr", "dep"].map((k) => (
             <button key={k} onClick={() => { setKind(k); setValue(toIstInput(stop[k].value)); }}
               disabled={mode === "estimate" && stop[k].source === "ACTUAL"}
-              className={`rounded-full px-3 py-1 text-sm disabled:opacity-40 ${kind === k ? "bg-[#0b3d91] text-white" : "bg-slate-100"}`}>
+              className={`h-10 rounded-full px-4 text-sm font-medium disabled:opacity-40 ${kind === k ? "bg-[#0b3d91] text-white" : "bg-slate-100"}`}>
               {k === "arr" ? "Arrival" : "Departure"}
             </button>
           ))}
         </div>
       )}
       {mode === "estimate" && (
-        <div className="mb-2 text-sm text-slate-600">
+        <div className="mb-2 text-sm text-slate-700">
           Currently expected <b className="tabular">{hhmm(stop[kind].value)}</b> ({stop[kind].source === "OPERATOR" ? "your estimate" : "calculated"})
         </div>
       )}
-      <label className="block text-sm font-medium">Time (IST)</label>
-      <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)}
-        className="mt-1 w-full rounded-lg border px-3 py-2 text-lg tabular" />
+      <label className="block text-sm font-medium" htmlFor="edit-time">Time (IST)</label>
+      <input id="edit-time" type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)}
+        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-lg tabular" />
       {mode === "estimate" && (
         <div className="mt-2 flex flex-wrap gap-2">
           {[-5, 5, 10, 15, 30].map((n) => (
             <button key={n} onClick={() => setValue(toIstInput(addMinutes(fromIstInput(value), n)))}
-              className="rounded-full border px-3 py-1 text-sm">{n > 0 ? `+${n}` : n} min</button>
+              className="h-10 rounded-full border border-slate-300 px-4 text-sm font-medium">{n > 0 ? `+${n}` : n} min</button>
           ))}
         </div>
       )}
 
-      <label className="mt-4 block text-sm font-medium">Reason {needsReason ? "(required)" : "(optional)"}</label>
-      <select value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
+      <label className="mt-4 block text-sm font-medium" htmlFor="edit-reason">Reason {needsReason ? "(required)" : "(optional)"}</label>
+      <select id="edit-reason" value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-300 px-3">
         <option value="">Choose a reason…</option>
         {(mode === "correct" ? ["Typed the wrong time", "Tapped too late", "Tapped by mistake", "Other"] : REASONS).map((r) => <option key={r}>{r}</option>)}
       </select>
@@ -329,13 +432,13 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
             <ErrorNote error={error} />
             {earliest && (
               <button onClick={() => setValue(toIstInput(earliest))}
-                className="mt-2 rounded-lg border border-[#0b3d91] bg-white px-3 py-1.5 text-sm font-medium text-[#0b3d91]">
+                className="mt-2 h-10 rounded-lg border border-[#0b3d91] bg-white px-3 text-sm font-medium text-[#0b3d91]">
                 Use the earliest possible time ({hhmm(earliest)})
               </button>
             )}
           </>
-        ) : !preview ? <div className="text-sm text-slate-500">Calculating…</div> : changes.length === 0 ? (
-          <div className="text-sm text-slate-600">No other times change.</div>
+        ) : !preview ? <div className="text-sm text-slate-600">Calculating…</div> : changes.length === 0 ? (
+          <div className="text-sm text-slate-700">No other times change.</div>
         ) : (
           <>
             <div className="text-sm text-slate-700">{changes.length} expected time{changes.length > 1 ? "s" : ""} will change:</div>
@@ -348,7 +451,7 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
               ))}
             </ul>
             {unaffectedFrom && (
-              <div className="mt-2 text-xs text-slate-600">
+              <div className="mt-2 text-xs text-slate-700">
                 Times from <b>{unaffectedFrom.name}</b> onwards stay the same: the timetable has spare time to absorb this.
               </div>
             )}
@@ -357,10 +460,10 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
       </div>
 
       <button onClick={save} disabled={saving || !!error || !preview || (needsReason && !reason)}
-        className="mt-4 w-full rounded-xl bg-[#0b3d91] py-3 font-semibold text-white disabled:opacity-50">
+        className="mt-4 h-12 w-full rounded-xl bg-[#0b3d91] font-semibold text-white disabled:opacity-50">
         {saving ? "Saving…" : needsReason && !reason ? "Choose a reason to save" : "Save"}
       </button>
-      <p className="mt-2 text-center text-xs text-slate-500">Nothing is ever overwritten. Every change is kept in the trail with your name.</p>
+      <p className="mt-2 text-center text-xs text-slate-600">Nothing is ever overwritten. Every change is kept in the trail with your name.</p>
     </Sheet>
   );
 }

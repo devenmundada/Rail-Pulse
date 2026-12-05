@@ -53,6 +53,16 @@ def current_user(
     return user
 
 
+def optional_user(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Read-only pages are open to everyone (no account needed). A token, if sent, must still be valid."""
+    if creds is None:
+        return None
+    return current_user(creds, db)
+
+
 def require_roles(*roles: str):
     def checker(user: User = Depends(current_user)) -> User:
         if user.role not in roles:

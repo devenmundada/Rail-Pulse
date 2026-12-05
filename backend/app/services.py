@@ -300,6 +300,23 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
             position, delay, delay_at = f"At {names[s]}", p_by[s].dep_delay_min, names[s]
         state = "RUNNING"
 
+    # Next-station check: right after a departure, the operator is asked once whether the expected
+    # arrival at the next station looks right (CONFIRM) or needs changing (OVERRIDE).
+    next_check = None
+    if state == "RUNNING" and run.status != "ARCHIVED" and facts[order[last_idx]].actual_dep is not None:
+        s, nxt = order[last_idx], order[last_idx + 1]
+        dep_event = next((e for e in reversed(events)
+                          if e.event_type == ACTUAL and e.kind == "dep" and e.stop_seq == s), None)
+        answered = any(e.event_type in (OVERRIDE, CONFIRM) and e.kind == "arr" and e.stop_seq == nxt
+                       and (dep_event is None or e.id > dep_event.id) for e in events)
+        p = p_by[nxt]
+        # Only while that arrival is still ahead: once it's overdue (clock-adjusted), the right action
+        # is the big 'Arrived' button, not confirming a time that has already passed.
+        if not answered and p.arr.value is not None and not p.arr.clock_adjusted:
+            next_check = {"seq": nxt, "name": names[nxt], "kind": "arr", "value": p.arr.value.isoformat(),
+                          "source": p.arr.source.value if p.arr.source else None, "delay_min": p.arr_delay_min,
+                          "after": names[s]}
+
     last_event = events[-1] if events else None
     return {
         "id": run.id,
@@ -314,6 +331,7 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
         "delay_min": delay,
         "delay_at": delay_at,
         "needs_review_count": sum(p.arr.needs_review or p.dep.needs_review for p in preds),
+        "next_check": next_check,
         "last_update": {
             "at": aware(last_event.created_at).isoformat(),
             "by": last_event.author.name,
@@ -364,13 +382,14 @@ def trail(db: Session, run: TrainRun) -> list[dict]:
     return out
 
 
-def stop_history(db: Session, run: TrainRun, seq: int, kind: str) -> dict:
-    stops = route_stops(db, run.train_number)
+def stop_history(db: Session, run: TrainRun, seq: int, kind: str, now: datetime | None = None) -> dict:
+    now = aware(now) or utcnow()
+    stops, plan_list, _events, _facts, preds = compute(db, run, now)
     stop = next((s for s in stops if s.seq == seq), None)
     if stop is None:
         raise HTTPException(404, "Station not on this route.")
     names = {s.seq: s.station.name for s in stops}
-    plan = {p.seq: p for p in plan_for(run, stops)}
+    plan = {p.seq: p for p in plan_list}
     sched = plan[seq].sched_arr if kind == "arr" else plan[seq].sched_dep
     q = (select(EtaRevision).where(EtaRevision.run_id == run.id, EtaRevision.stop_seq == seq,
                                    EtaRevision.kind == kind)
@@ -389,6 +408,19 @@ def stop_history(db: Session, run: TrainRun, seq: int, kind: str) -> dict:
                 "value": aware(c.value_time).isoformat() if c.value_time else None,
                 "by": c.author.name, "reason": c.reason,
             },
+        })
+    # Revisions are written when someone acts. If the expected time has since moved only because the
+    # clock moved (nobody reported), show that as a live, unsaved last point so the history always
+    # ends at the time every other screen shows.
+    cur = getattr(next(p for p in preds if p.seq == seq), kind)
+    last = rows[-1] if rows else None
+    if cur.value is not None and (last is None or datetime.fromisoformat(last["eta"]) != cur.value
+                                  or last["source"] != cur.source.value or last["needs_review"] != cur.needs_review):
+        rows.append({
+            "at": now.isoformat(), "eta": cur.value.isoformat(), "source": cur.source.value,
+            "needs_review": cur.needs_review, "clock_adjusted": cur.clock_adjusted, "live": True,
+            "delay_min": round((cur.value - sched).total_seconds() / 60) if sched else None,
+            "cause": None,
         })
     return {"station": names[seq], "kind": kind, "scheduled": sched.isoformat() if sched else None,
             "revisions": rows}
