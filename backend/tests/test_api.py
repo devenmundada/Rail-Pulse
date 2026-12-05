@@ -64,6 +64,9 @@ def test_passenger_can_read_but_not_write(client):
     run_id = dakshin_id(client, h)
     view = client.get(f"/api/runs/{run_id}", headers=h).json()
     assert view["train"]["name"] == "Dakshin Express" and len(view["stops"]) == 9
+    bpq = next(s for s in view["stops"] if s["code"] == "BPQ")
+    assert bpq["run_slack_min"] == 20            # Chandrapur -> Ballarshah: scheduled 33, fastest 13
+    assert view["stops"][0]["run_slack_min"] is None and view["stops"][-1]["halt_slack_min"] is None
     r = client.post(f"/api/operator/runs/{run_id}/events", headers=h,
                     json={"event_type": "ACTUAL", "kind": "arr", "stop_seq": 2})
     assert r.status_code == 403

@@ -33,7 +33,7 @@ Every day, millions of Indian Railways passengers wait without knowing when thei
 - **+20 min**: only Jhansi changes. The timetable has 49 min of spare time before Nagpur, so the train makes it up (the preview says so).
 - **+60 min**: the delay cascades to Itarsi and Nagpur (Nagpur about 11 min late).
 
-Within ~5 seconds the passenger screen shows the new times, the reason, and the history of every change (tap a station: timeline plus a plan-vs-actual chart). Passengers are asked for their station first.
+Within ~5 seconds the passenger screen shows the new times, the reason, and the history of every change (tap a station: timeline plus a plan-vs-actual chart). Passengers are asked for their station first. The **Route** panel shows every station in one look: scheduled vs expected/actual arrival and departure (green on time, amber/red late), the track filled up to the train, the train drawn at its station or between two, and how many minutes of spare time each section has (e.g. Chandrapur → Ballarshah: 20 min).
 
 > Journeys are created relative to the time of the last reset. If nobody has recorded anything for 60 minutes, the next visit starts fresh journeys automatically (old journeys are archived, never deleted, and become read-only). You can also press **Reset demo journeys** as an operator or admin at any time.
 

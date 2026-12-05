@@ -272,6 +272,22 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
     stops, plan, events, facts, preds = compute(db, run, now)
     names = {s.seq: s.station.name for s in stops}
     codes = {s.seq: s.station_code for s in stops}
+    # Spare time in the timetable (what a late train can win back): per section from the previous
+    # station, and per halt. Shown on the route so passengers can see where delays can shrink.
+    by_seq = {s.seq: s for s in stops}
+    prev_of = {b.seq: a for a, b in zip(stops, stops[1:])}
+
+    def run_slack(seq: int) -> int | None:
+        s, prev = by_seq[seq], prev_of.get(seq)
+        if prev is None or s.arr_offset_min is None or prev.dep_offset_min is None:
+            return None
+        return max(0, (s.arr_offset_min - prev.dep_offset_min) - s.min_run_min)
+
+    def halt_slack(seq: int) -> int | None:
+        s = by_seq[seq]
+        if s.arr_offset_min is None or s.dep_offset_min is None:
+            return None
+        return max(0, (s.dep_offset_min - s.arr_offset_min) - s.min_halt_min)
     order = [s.seq for s in stops]
 
     def passed(seq: int) -> bool:
@@ -347,6 +363,8 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
             "dep": _tp(p.dep, p.sched_dep),
             "passed": passed(p.seq),
             "is_commercial": next(s.is_commercial for s in stops if s.seq == p.seq),
+            "run_slack_min": run_slack(p.seq),
+            "halt_slack_min": halt_slack(p.seq),
         } for p in preds],
     }
 

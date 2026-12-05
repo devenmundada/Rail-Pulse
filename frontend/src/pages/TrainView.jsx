@@ -3,8 +3,9 @@ import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ChevronLeft, History, MapPin, TrainFront } from "lucide-react";
 import { useAuth } from "../auth";
-import { ago, hhmm, usePoll } from "../lib";
+import { ago, usePoll } from "../lib";
 import { StopHistorySheet, Trail } from "../components/history";
+import { RouteTimeline } from "../components/route";
 import { ArchivedNote, Card, DelayAt, DelayChip, ErrorNote, Layout, Skeleton, SourceBadge, Time } from "../components/ui";
 
 const stationKey = (trainNumber) => `railpulse.mystation.${trainNumber}`;
@@ -31,7 +32,6 @@ export default function TrainView() {
   const mySeq = chosen ?? (Number(params.get("at")) || loadStation(v.train.number));
   const mine = stops.find((s) => s.seq === mySeq) || null;
   const latestReason = (trail.data || []).find((e) => e.reason);
-  const nextIdx = stops.findIndex((s) => !s.passed);
 
   function chooseStation(seq) {
     setChosen(seq);
@@ -77,8 +77,8 @@ export default function TrainView() {
             ))}
           </div>
           {tab === "route" ? (
-            <Card className="p-0">
-              <RouteLine stops={stops} nextIdx={nextIdx} mineSeq={mine?.seq} onPick={setHistoryStop} />
+            <Card className="overflow-hidden p-0">
+              <RouteTimeline run={v} mineSeq={mine?.seq} onPick={setHistoryStop} />
             </Card>
           ) : (
             <Card><Trail items={trail.data} /></Card>
@@ -136,66 +136,5 @@ function MyStation({ stop: mine, stops, onChange, onHistory }) {
         </button>
       </div>
     </Card>
-  );
-}
-
-// Metro-style line: green where the train has been, grey ahead, the train drawn between two stations.
-function RouteLine({ stops, nextIdx, mineSeq, onPick }) {
-  const last = stops.length - 1;
-  return (
-    <ol aria-label="Route">
-      {stops.map((s, i) => {
-        const point = s.arr.value ? s.arr : s.dep;
-        const between = i === nextIdx && i > 0 && stops[i - 1].passed;
-        const isNext = i === nextIdx;
-        return (
-          <li key={s.seq}>
-            {between && (
-              <div className="flex items-stretch bg-blue-50">
-                <Rail top="done" bottom="todo">
-                  <span className="relative z-10 flex h-7 w-7 items-center justify-center rounded-full bg-[#0b3d91] text-white shadow">
-                    <TrainFront className="h-4 w-4" aria-hidden />
-                  </span>
-                </Rail>
-                <div className="py-2 pr-4 text-sm font-medium text-[#0b3d91]">Between {stops[i - 1].name} and {s.name}</div>
-              </div>
-            )}
-            <button onClick={() => onPick(s)}
-              className={`flex w-full items-stretch text-left hover:bg-slate-50 ${s.seq === mineSeq ? "bg-amber-50" : ""}`}>
-              <Rail top={i === 0 ? "none" : (stops[i - 1].passed ? "done" : "todo")} bottom={i === last ? "none" : (s.passed ? "done" : "todo")}>
-                <span className={`relative z-10 h-4 w-4 rounded-full border-[3px] ${
-                  s.passed ? "border-emerald-500 bg-emerald-500" : isNext ? "border-[#0b3d91] bg-white" : "border-slate-300 bg-white"}`} />
-              </Rail>
-              <span className="flex min-w-0 flex-1 items-center gap-3 border-b border-slate-100 py-3 pr-4">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">
-                    {s.name} <span className="text-xs text-slate-500">{s.code}</span>
-                  </span>
-                  <span className="block text-xs text-slate-600">
-                    {s.seq === mineSeq && <b className="text-amber-800">Your station · </b>}
-                    Sched {[s.sched_arr, s.sched_dep].filter(Boolean).map(hhmm).join("–")}
-                  </span>
-                </span>
-                <span className="text-right">
-                  <Time iso={point.value} className="block font-semibold" />
-                  <span className="mt-0.5 flex justify-end"><DelayChip min={point.delay_min} /></span>
-                </span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function Rail({ top, bottom, children }) {
-  const color = (part) => (part === "done" ? "bg-emerald-500" : part === "todo" ? "bg-slate-200" : "bg-transparent");
-  return (
-    <span className="relative flex w-12 shrink-0 items-center justify-center" aria-hidden>
-      <span className={`absolute left-1/2 top-0 h-1/2 w-1 -translate-x-1/2 ${color(top)}`} />
-      <span className={`absolute bottom-0 left-1/2 h-1/2 w-1 -translate-x-1/2 ${color(bottom)}`} />
-      {children}
-    </span>
   );
 }

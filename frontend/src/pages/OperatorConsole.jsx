@@ -10,6 +10,7 @@ import {
 import { useAuth } from "../auth";
 import { addMinutes, ago, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
 import { StopHistorySheet, Trail } from "../components/history";
+import { RouteTimeline } from "../components/route";
 import {
   ArchivedNote, Card, DelayAt, DelayChip, ErrorNote, Layout, Sheet, Skeleton, SourceBadge, Time, Toast,
 } from "../components/ui";
@@ -219,13 +220,15 @@ export default function OperatorConsole() {
         {/* Right: the stations and the trail */}
         <section>
           <div className="mb-3 flex gap-2" role="tablist">
-            {[["stations", "Upcoming stations"], ["trail", "Trail (who changed what)"]].map(([k, t]) => (
+            {[["stations", "Stations"], ["route", "Route"], ["trail", "Trail (who changed what)"]].map(([k, t]) => (
               <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
                 className={`rounded-full px-4 py-2 text-sm font-medium ${tab === k ? "bg-[#0b3d91] text-white" : "border border-slate-300 bg-white"}`}>{t}</button>
             ))}
           </div>
 
-          {tab === "trail" ? <Card><Trail items={trail.data} /></Card> : (
+          {tab === "trail" ? <Card><Trail items={trail.data} /></Card> : tab === "route" ? (
+            <Card className="overflow-hidden p-0"><RouteTimeline run={v} onPick={setHistoryStop} /></Card>
+          ) : (
             <>
               <Card className="overflow-hidden p-0">
                 {upcoming.map((s, i) => (
