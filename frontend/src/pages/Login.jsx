@@ -2,15 +2,24 @@ import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { ArrowRight, ShieldCheck, TrainFront, User } from "lucide-react";
 import { useAuth } from "../auth";
-import { Card, ErrorNote } from "../components/ui";
+import { ErrorNote, Lamp, Logo } from "../components/ui";
 
 const DEMO = [
-  { label: "Passenger (read-only)", email: "passenger@railpulse.demo", Icon: User },
-  { label: "Train manager · 12722 Dakshin Exp", email: "op.dakshin@railpulse.demo", Icon: TrainFront },
-  { label: "Train manager · 12951 Mumbai Rajdhani", email: "op.rajdhani@railpulse.demo", Icon: TrainFront },
-  { label: "Admin · all trains", email: "admin@railpulse.demo", Icon: ShieldCheck },
+  { label: "Train manager", sub: "12722 Dakshin Express", email: "op.dakshin@railpulse.demo", Icon: TrainFront },
+  { label: "Train manager", sub: "12951 Mumbai Rajdhani", email: "op.rajdhani@railpulse.demo", Icon: TrainFront },
+  { label: "Passenger", sub: "Read-only, any train", email: "passenger@railpulse.demo", Icon: User },
+  { label: "Control room admin", sub: "All trains, demo reset", email: "admin@railpulse.demo", Icon: ShieldCheck },
 ];
 const DEMO_PASSWORD = "railpulse123";
+
+// The product in one picture: a delay reported at Agra shrinks wherever the timetable has spare time.
+const STORY = [   // exact engine output for 12722 (allowances: Agra halt 3, Agra-Jhansi 10, Jhansi halt 7, Jhansi-Itarsi 20, ...)
+  { code: "AGC", name: "Agra Cantt", late: 50, note: "crew reports 50 late" },
+  { code: "VGLJ", name: "Jhansi", late: 37, note: "13 min won back" },
+  { code: "ET", name: "Itarsi Jn", late: 10, note: "27 min won back" },
+  { code: "NGP", name: "Nagpur", late: 0, note: "back on time" },
+];
+const lampTone = (m) => (m === 0 ? "go" : m <= 15 ? "caution" : "stop");
 
 export default function Login() {
   const { user, login, register } = useAuth();
@@ -42,62 +51,112 @@ export default function Login() {
     }
   }
 
-  return (
-    <div className="min-h-screen bg-gradient-to-b from-[#0b3d91] to-[#1d5fd1] px-4 py-10">
-      <div className="mx-auto max-w-md">
-        <div className="mb-6 text-center text-white">
-          <TrainFront className="mx-auto h-12 w-12" aria-hidden />
-          <h1 className="mt-2 text-3xl font-bold">RailPulse</h1>
-          <p className="mt-1 text-white/80">Know when your train will really arrive, straight from the crew.</p>
-        </div>
+  const input = "h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base outline-none transition focus:border-rail focus:ring-4 focus:ring-rail/10";
 
-        <Card>
-          <div className="mb-4 flex rounded-full bg-slate-100 p-1 text-sm">
+  return (
+    <div className="grid min-h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {/* Story panel */}
+      <section className="relative overflow-hidden bg-rail px-6 pb-10 pt-8 text-white sm:px-10 lg:flex lg:flex-col lg:justify-between lg:py-12">
+        <div className="sleepers pointer-events-none absolute inset-x-0 bottom-0 h-3 opacity-60" aria-hidden />
+        <Link to="/" className="flex items-center gap-2.5">
+          <Logo className="h-9 w-9" />
+          <span className="text-xl font-bold tracking-tight">RailPulse</span>
+        </Link>
+        <div className="mt-8 max-w-lg lg:mt-0">
+          <h1 className="font-display text-4xl font-bold uppercase leading-[0.95] tracking-tight sm:text-5xl">
+            When will my train <span className="text-board">really</span> reach my station?
+          </h1>
+          <p className="mt-4 text-base text-white/80 sm:text-lg">
+            The train crew reports what happens. RailPulse recalculates every station ahead, including the time a late train
+            wins back, and passengers see it within seconds. Every change is kept with who made it and why.
+          </p>
+
+          <ol className="mt-8 rounded-2xl bg-rail-deep/70 p-4 ring-1 ring-white/10" aria-label="Example: a 50 minute delay at Agra is made up by Nagpur">
+            {STORY.map((s, i) => (
+              <li key={s.code} className="relative flex items-center gap-3 py-1.5">
+                {i < STORY.length - 1 && <span className="absolute left-[7px] top-6 h-full w-0.5 bg-white/25" aria-hidden />}
+                <span className="relative z-10 flex h-4 w-4 items-center justify-center rounded-full bg-white">
+                  <Lamp tone={lampTone(s.late)} className="h-2.5 w-2.5" />
+                </span>
+                <span className="w-12 font-display text-sm font-bold tracking-wider text-board">{s.code}</span>
+                <span className="flex-1 text-sm text-white/90">{s.name}</span>
+                <span className="time text-lg font-semibold">{s.late ? `+${s.late}` : "0"}<span className="ml-0.5 font-sans text-xs text-white/60">min</span></span>
+                <span className="hidden w-32 text-right text-xs text-white/60 sm:block">{s.note}</span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-2 text-xs text-white/55">The timetable has spare minutes between stations. RailPulse knows where they are.</p>
+        </div>
+        <p className="mt-8 hidden text-xs text-white/50 lg:block">A product case for Indian Railways · timetables are realistic demo data</p>
+      </section>
+
+      {/* Sign-in */}
+      <section className="flex items-start justify-center px-4 py-8 sm:px-8 lg:items-center">
+        <div className="w-full max-w-md">
+          <Link to="/" className="group flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card transition hover:border-rail hover:shadow-lift">
+            <span>
+              <span className="block font-semibold">Travelling? No account needed</span>
+              <span className="block text-sm text-slate-600">See live times for any train or station</span>
+            </span>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rail text-white transition group-hover:translate-x-0.5">
+              <ArrowRight className="h-5 w-5" aria-hidden />
+            </span>
+          </Link>
+
+          <div className="my-6 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">
+            <span className="h-px flex-1 bg-slate-200" />Crew and accounts<span className="h-px flex-1 bg-slate-200" />
+          </div>
+
+          <div className="mb-4 grid grid-cols-2 rounded-xl bg-slate-200/70 p-1 text-sm">
             {["login", "register"].map((m) => (
               <button key={m} onClick={() => setMode(m)}
-                className={`flex-1 rounded-full py-1.5 font-medium ${mode === m ? "bg-white shadow" : "text-slate-500"}`}>
-                {m === "login" ? "Log in" : "Sign up (passenger)"}
+                className={`h-9 rounded-lg font-semibold transition ${mode === m ? "bg-white text-rail shadow-card" : "text-slate-600"}`}>
+                {m === "login" ? "Log in" : "Passenger sign-up"}
               </button>
             ))}
           </div>
           <form onSubmit={submit} className="space-y-3">
             {mode === "register" && (
-              <input className="w-full rounded-lg border px-3 py-2" placeholder="Your name" value={name}
-                onChange={(e) => setName(e.target.value)} required minLength={2} />
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium text-slate-700">Your name</span>
+                <input className={input} value={name} onChange={(e) => setName(e.target.value)} required minLength={2} autoComplete="name" />
+              </label>
             )}
-            <input className="w-full rounded-lg border px-3 py-2" placeholder="Email" type="email" value={email}
-              onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
-            <input className="w-full rounded-lg border px-3 py-2" placeholder="Password" type="password" value={password}
-              onChange={(e) => setPassword(e.target.value)} required minLength={mode === "register" ? 8 : 1}
-              autoComplete={mode === "login" ? "current-password" : "new-password"} />
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-slate-700">Email</span>
+              <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-slate-700">Password</span>
+              <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required
+                minLength={mode === "register" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"} />
+            </label>
             <ErrorNote error={error} />
-            <button disabled={busy} className="w-full rounded-lg bg-[#0b3d91] py-2.5 font-semibold text-white disabled:opacity-60">
+            <button disabled={busy} className="h-12 w-full rounded-xl bg-rail font-semibold text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-60">
               {busy ? "Please wait…" : mode === "login" ? "Log in" : "Create passenger account"}
             </button>
           </form>
-        </Card>
 
-        <Link to="/" className="mt-4 flex h-12 items-center justify-center gap-2 rounded-2xl bg-white/15 font-semibold text-white ring-1 ring-inset ring-white/40 hover:bg-white/25">
-          Continue without an account (read-only) <ArrowRight className="h-5 w-5" aria-hidden />
-        </Link>
-
-        <Card className="mt-4">
-          <div className="mb-2 text-sm font-semibold text-slate-700">Try a demo account</div>
-          <div className="grid gap-2">
-            {DEMO.map((d) => (
-              <button key={d.email} disabled={busy} onClick={(e) => submit(e, d.email)}
-                className="flex min-h-12 items-center gap-3 rounded-xl border border-slate-200 px-3 py-2 text-left hover:bg-slate-50">
-                <d.Icon className="h-5 w-5 shrink-0 text-[#0b3d91]" aria-hidden />
-                <span>
-                  <span className="block font-medium">{d.label}</span>
-                  <span className="block text-xs text-slate-500">{d.email}</span>
-                </span>
-              </button>
-            ))}
+          <div className="mt-8">
+            <div className="mb-2 flex items-baseline justify-between">
+              <span className="text-sm font-semibold">Demo accounts</span>
+              <span className="text-xs text-slate-500">one tap · password <code className="rounded bg-slate-100 px-1">{DEMO_PASSWORD}</code></span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {DEMO.map((d) => (
+                <button key={d.email} disabled={busy} onClick={(e) => submit(e, d.email)}
+                  className="flex min-h-14 items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition hover:border-rail hover:bg-rail-soft disabled:opacity-60">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rail-soft text-rail"><d.Icon className="h-5 w-5" aria-hidden /></span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold">{d.label}</span>
+                    <span className="block truncate text-xs text-slate-500">{d.sub}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-          <p className="mt-2 text-xs text-slate-500">Demo password for all: <code>{DEMO_PASSWORD}</code></p>
-        </Card>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

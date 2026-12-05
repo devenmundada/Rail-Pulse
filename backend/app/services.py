@@ -373,7 +373,11 @@ def run_summary(db: Session, run: TrainRun, now: datetime | None = None) -> dict
     v = run_view(db, run, now)
     return {k: v[k] for k in ("id", "train", "run_date", "status", "state", "operator_id", "operator_name",
                               "from", "to", "position", "delay_min", "delay_at", "needs_review_count",
-                              "last_update")}
+                              "last_update")} | {
+        # Compact route for list cards: which stations are done and where the train is right now.
+        "strip": [{"code": s["code"], "name": s["name"], "passed": s["passed"],
+                   "here": s["arr"]["source"] == "ACTUAL" and not s["passed"]} for s in v["stops"]],
+    }
 
 
 def trail(db: Session, run: TrainRun) -> list[dict]:

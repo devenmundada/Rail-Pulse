@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { TriangleAlert } from "lucide-react";
+import { ChevronRight, Clock, RotateCcw, TrainFront, TriangleAlert } from "lucide-react";
 import { useAuth } from "../auth";
 import { ago, usePoll } from "../lib";
-import { Card, DelayAt, ErrorNote, Layout, Spinner } from "../components/ui";
+import { Card, DelayAt, ErrorNote, Eyebrow, Layout, RouteStrip, Skeleton, TrainPlate } from "../components/ui";
+
+function greeting() {
+  const h = Number(new Intl.DateTimeFormat("en-IN", { hour: "numeric", hour12: false, timeZone: "Asia/Kolkata" }).format(new Date()));
+  return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
 
 export default function OperatorHome() {
   const { call, user } = useAuth();
@@ -25,42 +30,58 @@ export default function OperatorHome() {
     }
   }
 
+  const admin = user.role === "ADMIN";
   return (
     <Layout>
-      <h1 className="text-2xl font-bold">Namaste, {user.name.split(" (")[0]}</h1>
-      <p className="mb-4 text-slate-600">
-        {user.role === "ADMIN" ? "All trains running today." : "Your train today. Tap it to report arrivals, departures and estimates."}
+      <Eyebrow>{greeting()} · {admin ? "Control room" : "Train manager"}</Eyebrow>
+      <h1 className="mt-1 font-display text-4xl font-bold uppercase leading-none tracking-tight text-rail">Namaste, {user.name.split(" (")[0]}</h1>
+      <p className="mb-6 mt-2 text-slate-600">
+        {admin ? "Every train running today. Open one to report for it." : "Your train today. Open it to report arrivals, departures and estimates."}
       </p>
       <ErrorNote error={runs.error || error} />
-      {runs.loading && !runs.data ? <Spinner /> : (
+      {runs.loading && !runs.data ? <Skeleton rows={2} /> : (
         <div className="space-y-3">
           {(runs.data || []).map((r) => (
-            <Link key={r.id} to={`/operator/run/${r.id}`} className="block">
-              <Card className="hover:border-[#0b3d91]">
+            <Link key={r.id} to={`/operator/run/${r.id}`} className="group block">
+              <Card className="transition group-hover:border-rail/40 group-hover:shadow-lift">
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-lg font-semibold">{r.train.number} · {r.train.name}</div>
-                    <div className="text-sm text-slate-500">{r.from} → {r.to}</div>
-                    <div className="mt-1">{r.position}</div>
-                    {r.last_update && <div className="text-xs text-slate-500">Last update {ago(r.last_update.at)} by {r.last_update.by}</div>}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <TrainPlate number={r.train.number} />
+                      <span className="text-lg font-semibold leading-tight">{r.train.name}</span>
+                    </div>
+                    <div className="mt-1 text-sm text-slate-500">{r.from} → {r.to}</div>
                   </div>
-                  <div className="flex flex-col items-end gap-1">
-                    <DelayAt min={r.delay_min} at={r.delay_at} />
-                    {r.needs_review_count > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800"><TriangleAlert className="h-3.5 w-3.5" aria-hidden />{r.needs_review_count} to review</span>
-                    )}
-                  </div>
+                  <DelayAt min={r.delay_min} at={r.delay_at} />
                 </div>
+                <RouteStrip strip={r.strip} className="mt-4" />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium"><TrainFront className="h-4 w-4 shrink-0 text-rail" aria-hidden />{r.position}</span>
+                  <span className="flex items-center gap-3">
+                    {r.needs_review_count > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">
+                        <TriangleAlert className="h-3.5 w-3.5" aria-hidden />{r.needs_review_count} to review
+                      </span>
+                    )}
+                    <span className="flex items-center gap-0.5 font-semibold text-rail">Report <ChevronRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden /></span>
+                  </span>
+                </div>
+                {r.last_update && (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
+                    <Clock className="h-3.5 w-3.5" aria-hidden />Last update {ago(r.last_update.at)} by {r.last_update.by.split(" (")[0]}
+                  </div>
+                )}
               </Card>
             </Link>
           ))}
-          {runs.data?.length === 0 && <p className="text-slate-500">No train is assigned to you right now.</p>}
+          {runs.data?.length === 0 && <Card className="text-center text-slate-600">No train is assigned to you right now.</Card>}
         </div>
       )}
-      <div className="mt-8 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
-        <p><b>Demo tools.</b> Journeys are created relative to the current time so the demo works at any hour.</p>
-        <button onClick={resetDemo} disabled={busy} className="mt-2 rounded-lg bg-slate-800 px-3 py-1.5 text-white disabled:opacity-50">
-          {busy ? "Resetting…" : "Reset demo journeys"}
+      <div className="mt-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
+        <p className="max-w-md"><b className="text-ink">Demo tools.</b> Journeys start relative to the current time, so the demo works at any hour. Old journeys are archived, never deleted.</p>
+        <button onClick={resetDemo} disabled={busy}
+          className="flex h-10 items-center gap-1.5 rounded-xl bg-ink px-4 font-semibold text-white transition hover:bg-black disabled:opacity-50">
+          <RotateCcw className="h-4 w-4" aria-hidden />{busy ? "Resetting…" : "Reset demo journeys"}
         </button>
       </div>
     </Layout>

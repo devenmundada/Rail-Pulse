@@ -22,7 +22,7 @@ function causeSentence(r) {
 // Plan vs actual: how late this station was expected to be after each change (0 = timetable).
 function PlanChart({ revs }) {
   const pts = revs.filter((r, i) => i === 0 || i === revs.length - 1 || r.eta !== revs[i - 1].eta);
-  if (pts.length < 2) return null;
+  if (pts.length < 2 || pts.every((p) => p.eta === pts[0].eta)) return null;   // nothing moved: no chart
   const W = 340, H = 156, L = 54, R = 16, T = 24, B = 22;
   const ds = pts.map((p) => p.delay_min ?? 0);
   let lo = Math.min(0, ...ds), hi = Math.max(0, ...ds);
@@ -94,10 +94,10 @@ export function StopHistorySheet({ runId, stop, onClose }) {
     <Sheet open title={`How the plan changed · ${stop.name}`} onClose={onClose}>
       <div className="mb-3 flex gap-2">
         {stop.sched_arr && (
-          <button onClick={() => setKind("arr")} className={`h-10 rounded-full px-4 text-sm font-medium ${kind === "arr" ? "bg-[#0b3d91] text-white" : "bg-slate-100"}`}>Arrival</button>
+          <button onClick={() => setKind("arr")} className={`h-10 rounded-full px-4 text-sm font-medium ${kind === "arr" ? "bg-rail text-white" : "bg-slate-100"}`}>Arrival</button>
         )}
         {stop.sched_dep && (
-          <button onClick={() => setKind("dep")} className={`h-10 rounded-full px-4 text-sm font-medium ${kind === "dep" ? "bg-[#0b3d91] text-white" : "bg-slate-100"}`}>Departure</button>
+          <button onClick={() => setKind("dep")} className={`h-10 rounded-full px-4 text-sm font-medium ${kind === "dep" ? "bg-rail text-white" : "bg-slate-100"}`}>Departure</button>
         )}
       </div>
       <ErrorNote error={error} />
@@ -117,7 +117,7 @@ export function StopHistorySheet({ runId, stop, onClose }) {
           <ol className="relative ml-2 border-l-2 border-slate-200">
             {revs.map((r, i) => (
               <li key={i} className="mb-4 ml-4">
-                <span className={`absolute -left-[7px] mt-1.5 h-3 w-3 rounded-full ${i === revs.length - 1 ? "bg-[#0b3d91]" : "bg-slate-300"}`} />
+                <span className={`absolute -left-[7px] mt-1.5 h-3 w-3 rounded-full ${i === revs.length - 1 ? "bg-rail" : "bg-slate-300"}`} />
                 <div className="flex flex-wrap items-center gap-2">
                   <Time iso={r.eta} className="text-lg font-bold" />
                   <DelayChip min={r.delay_min} />

@@ -39,6 +39,14 @@ def test_guest_can_read_but_must_log_in_to_write(client):
     assert client.get("/api/runs", headers={"Authorization": "Bearer not-a-token"}).status_code == 401
 
 
+def test_run_list_has_a_route_strip(client):
+    dakshin = next(r for r in client.get("/api/runs").json() if r["train"]["number"] == "12722")
+    strip = dakshin["strip"]
+    assert [s["code"] for s in strip][:2] == ["NZM", "AGC"] and strip[-1]["code"] == "SC"
+    assert strip[0]["passed"] and not strip[-1]["passed"]               # demo: left Delhi, not yet at Agra
+    assert sum(s["here"] for s in strip) <= 1
+
+
 def test_next_station_check_after_departure(client):
     h = login(client, "op.vidarbha@railpulse.demo")
     run_id = next(r["id"] for r in client.get("/api/runs", headers=h).json() if r["train"]["number"] == "12105")

@@ -2,17 +2,18 @@
 // undo), a check of the next station right after every departure, estimates with an impact preview
 // before saving, and the full trail.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import {
-  ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, ChevronLeft, ChevronRight, Flag, History, Pencil,
-  RotateCcw, TrainFront, TriangleAlert,
+  ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, ChevronRight, Flag, History, ListChecks, ListOrdered, Pencil,
+  RotateCcw, Route, TriangleAlert,
 } from "lucide-react";
 import { useAuth } from "../auth";
-import { addMinutes, ago, dayLabel, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
+import { addMinutes, dayLabel, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
 import { StopHistorySheet, Trail } from "../components/history";
 import { RouteTimeline } from "../components/route";
+import { TrainHeader } from "../components/train";
 import {
-  ArchivedNote, Card, DelayAt, DelayChip, ErrorNote, Layout, Sheet, Skeleton, SourceBadge, Time, Toast,
+  ArchivedNote, BackLink, Card, DelayChip, ErrorNote, Eyebrow, Layout, Sheet, Skeleton, SourceBadge, Tabs, Time, Toast,
 } from "../components/ui";
 
 const REASONS = [
@@ -128,44 +129,33 @@ export default function OperatorConsole() {
 
   return (
     <Layout wide>
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <div className="mb-3"><BackLink to="/operator">My trains</BackLink></div>
+      <TrainHeader v={v} compact />
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {/* Left: what the operator does next (stays in view on desktop) */}
-        <section className="lg:sticky lg:top-20 lg:self-start">
-          <Link to="/operator" className="inline-flex items-center gap-1 text-sm font-medium text-[#0b3d91]">
-            <ChevronLeft className="h-4 w-4" aria-hidden /> My trains
-          </Link>
-          <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">{v.train.number} · {v.train.name}</h1>
-              <div className="flex items-center gap-1.5 text-slate-700"><TrainFront className="h-4 w-4" aria-hidden />{v.position}</div>
-              <div className="text-xs text-slate-600">
-                {v.last_update ? <>Last update {ago(v.last_update.at)} by {v.last_update.by}</> : "No updates yet"}
-              </div>
-            </div>
-            <DelayAt min={v.delay_min} at={v.delay_at} big />
-          </div>
-
-          <div className="mt-3"><ErrorNote error={error} /></div>
+        <section className="lg:sticky lg:top-24 lg:self-start">
+          <Eyebrow className="mb-2">{archived ? "Journey ended" : "Report"}</Eyebrow>
+          <ErrorNote error={error} />
 
           {/* Right after a departure: is the next station's expected time right? */}
           {check && checkStop && (
-            <Card className="mt-3 border-[#0b3d91]/30 bg-blue-50">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#0b3d91]">Left {check.after} · next station check</div>
+            <Card className="mt-3 border-rail/25 bg-rail-soft">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-rail">Left {check.after} · next station check</div>
               <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <div className="text-sm text-slate-700">Expected arrival at <b>{check.name}</b></div>
-                  <Time iso={check.value} className="text-3xl font-bold" />
+                  <Time iso={check.value} display className="text-5xl font-bold leading-none" />
                 </div>
                 <DelayChip min={check.delay_min} big />
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <button disabled={busy}
                   onClick={() => send({ event_type: "CONFIRM", kind: "arr", stop_seq: check.seq }, `Confirmed ${check.name} ${hhmm(check.value)}`)}
-                  className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#0b3d91] font-semibold text-white disabled:opacity-60">
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl bg-rail font-semibold text-white disabled:opacity-60">
                   <Check className="h-5 w-5" aria-hidden /> Looks right
                 </button>
                 <button onClick={() => setSheet({ stop: checkStop, kind: "arr", mode: "estimate" })}
-                  className="flex h-12 items-center justify-center gap-2 rounded-xl border-2 border-[#0b3d91] bg-white font-semibold text-[#0b3d91]">
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl border-2 border-rail bg-white font-semibold text-rail">
                   <Pencil className="h-5 w-5" aria-hidden /> Change
                 </button>
               </div>
@@ -194,25 +184,34 @@ export default function OperatorConsole() {
 
           {/* The one big button */}
           {archived ? <ArchivedNote to="/operator" label="Open today's run" /> : action ? (
-            <div className="mt-4">
+            <div className="mt-3">
               <button disabled={busy || !!pending} onClick={tapBigButton}
-                className="w-full rounded-2xl bg-[#0b3d91] px-5 py-5 text-left text-white shadow-lg transition active:scale-[0.99] disabled:opacity-60">
-                <div className="text-xs font-medium uppercase tracking-wider text-white/75">
-                  {pending ? `Recording in ${secondsLeft} s…` : "Tap when it happens"}
+                className="relative w-full overflow-hidden rounded-3xl bg-rail px-5 pb-5 pt-4 text-left text-white shadow-lift transition hover:bg-rail-deep active:scale-[0.99] disabled:cursor-default">
+                <span className="absolute inset-y-0 left-0 w-2 bg-board" aria-hidden />
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.14em] text-white/70">
+                  <span>{pending ? "Saving, you can still undo" : "Tap the moment it happens"}</span>
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 tracking-wider">{action.kind === "arr" ? "Arrival" : "Departure"}</span>
                 </div>
-                <div className="mt-0.5 flex items-center gap-2 text-2xl font-bold">
-                  {action.kind === "arr" ? <ArrowDownToLine className="h-7 w-7 shrink-0" aria-hidden /> : <ArrowUpFromLine className="h-7 w-7 shrink-0" aria-hidden />}
-                  {label(action.kind, action.stop.name).toUpperCase()}
+                <div className="mt-2 flex items-center gap-3">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-board text-rail">
+                    {action.kind === "arr" ? <ArrowDownToLine className="h-7 w-7" aria-hidden /> : <ArrowUpFromLine className="h-7 w-7" aria-hidden />}
+                  </span>
+                  <span className="font-display text-3xl font-bold uppercase leading-none tracking-tight sm:text-4xl">{label(action.kind, action.stop.name)}</span>
                 </div>
-                <div className="text-sm text-white/85">
-                  Records the time now · expected <span className="tabular">{hhmm(action.stop[action.kind].value)}</span>
+                <div className="mt-3 text-sm text-white/80">
+                  Records the time now · expected <span className="time text-base font-semibold text-white">{hhmm(action.stop[action.kind].value)}</span>
                 </div>
+                {pending && (
+                  <span className="absolute inset-x-0 bottom-0 h-1.5 bg-white/15" aria-hidden>
+                    <span className="block h-full bg-board transition-[width] duration-200" style={{ width: `${(secondsLeft / UNDO_SECONDS) * 100}%` }} />
+                  </span>
+                )}
               </button>
               <button onClick={() => setSheet({ stop: action.stop, kind: action.kind, mode: "actual" })}
-                className="mt-2 py-1 text-sm font-medium text-[#0b3d91] underline">It happened at a different time…</button>
+                className="mt-2 h-10 px-1 text-sm font-semibold text-rail underline decoration-rail/30 underline-offset-4 hover:decoration-rail">It happened at a different time…</button>
             </div>
           ) : (
-            <Card className="mt-4 flex items-center gap-2 bg-emerald-50 font-medium text-emerald-900">
+            <Card className="mt-3 flex items-center gap-2 border-go/30 bg-go-soft font-semibold text-go">
               <Flag className="h-5 w-5" aria-hidden /> Journey complete. Thank you!
             </Card>
           )}
@@ -220,12 +219,8 @@ export default function OperatorConsole() {
 
         {/* Right: the stations and the trail */}
         <section>
-          <div className="mb-3 flex gap-2" role="tablist">
-            {[["stations", "Stations"], ["route", "Route"], ["trail", "Trail (who changed what)"]].map(([k, t]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-                className={`rounded-full px-4 py-2 text-sm font-medium ${tab === k ? "bg-[#0b3d91] text-white" : "border border-slate-300 bg-white"}`}>{t}</button>
-            ))}
-          </div>
+          <Tabs className="mb-3" value={tab} onChange={setTab}
+            tabs={[["stations", "Stations", ListChecks], ["route", "Route", Route], ["trail", "Changes", ListOrdered]]} />
 
           {tab === "trail" ? <Card><Trail items={trail.data} /></Card> : tab === "route" ? (
             <Card className="overflow-hidden p-0"><RouteTimeline run={v} onPick={setHistoryStop} /></Card>
@@ -304,14 +299,14 @@ export default function OperatorConsole() {
 
 function StationRow({ stop: s, isNext, readOnly, onPick, onHistory }) {
   return (
-    <div className={`border-b border-slate-100 px-4 py-3 last:border-0 ${isNext ? "bg-blue-50/60" : ""}`}>
+    <div className={`border-b border-slate-100 px-4 py-3.5 last:border-0 ${isNext ? "bg-rail-soft/60" : ""}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <span className="font-semibold">{s.name}</span> <span className="text-xs text-slate-500">{s.code}</span>
-          {isNext && <span className="ml-2 rounded-full bg-[#0b3d91] px-2 py-0.5 text-[11px] font-semibold text-white">Next stop</span>}
+          {isNext && <span className="ml-2 rounded-md bg-board px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-black ring-1 ring-black/60">Next stop</span>}
         </div>
         <button onClick={onHistory} aria-label={`How the plan changed at ${s.name}`}
-          className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#0b3d91] hover:bg-blue-50">
+          className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-rail hover:bg-blue-50">
           <History className="h-3.5 w-3.5" aria-hidden /> History
         </button>
       </div>
@@ -348,7 +343,7 @@ function TimeTile({ stop, kind, readOnly, onPick }) {
         {interactive && <ChevronRight className="h-4 w-4 opacity-60" aria-hidden />}
       </div>
       <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1">
-        <span className="tabular text-2xl font-bold">{hhmm(p.value)}</span>
+        <span className="time text-3xl font-bold leading-none">{hhmm(p.value)}</span>
         {dayLabel(p.value) && <span className="text-xs text-slate-500">{dayLabel(p.value)}</span>}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
@@ -374,19 +369,19 @@ function TimeActionSheet({ pick, busy, onClose, onConfirm, onChange, onHistory }
       <div className={`rounded-xl border-l-4 p-3 ${arr ? "border-sky-500 bg-sky-50" : "border-indigo-500 bg-indigo-50"}`}>
         <div className="text-sm text-slate-700">{mine ? "Your estimate" : p.clock_adjusted ? "No update yet (moved to now)" : "Calculated by the system"}</div>
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <Time iso={p.value} className="text-4xl font-bold" /><DelayChip min={p.delay_min} big />
+          <Time iso={p.value} display className="text-5xl font-bold leading-none" /><DelayChip min={p.delay_min} big />
         </div>
         <div className="mt-1 text-sm text-slate-700">Scheduled {hhmm(sched)}</div>
       </div>
       <div className="mt-4 grid gap-2">
         {!mine && (
           <button disabled={busy} onClick={onConfirm}
-            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#0b3d91] font-semibold text-white disabled:opacity-60">
+            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-rail font-semibold text-white disabled:opacity-60">
             <Check className="h-5 w-5" aria-hidden /> Looks right ({hhmm(p.value)})
           </button>
         )}
         <button onClick={onChange}
-          className={`flex h-12 items-center justify-center gap-2 rounded-xl font-semibold ${mine ? "bg-[#0b3d91] text-white" : "border-2 border-[#0b3d91] text-[#0b3d91]"}`}>
+          className={`flex h-12 items-center justify-center gap-2 rounded-xl font-semibold ${mine ? "bg-rail text-white" : "border-2 border-rail text-rail"}`}>
           <Pencil className="h-5 w-5" aria-hidden /> {mine ? "Change your estimate" : "Change this time"}
         </button>
         <button onClick={onHistory} className="flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-100">
@@ -458,7 +453,7 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
           {["arr", "dep"].map((k) => (
             <button key={k} onClick={() => { setKind(k); setValue(toIstInput(stop[k].value)); }}
               disabled={mode === "estimate" && stop[k].source === "ACTUAL"}
-              className={`h-10 rounded-full px-4 text-sm font-medium disabled:opacity-40 ${kind === k ? "bg-[#0b3d91] text-white" : "bg-slate-100"}`}>
+              className={`h-10 rounded-full px-4 text-sm font-medium disabled:opacity-40 ${kind === k ? "bg-rail text-white" : "bg-slate-100"}`}>
               {k === "arr" ? "Arrival" : "Departure"}
             </button>
           ))}
@@ -471,7 +466,7 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
       )}
       <label className="block text-sm font-medium" htmlFor="edit-time">Time (IST)</label>
       <input id="edit-time" type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)}
-        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-lg tabular" />
+        className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3 text-lg tabular outline-none focus:border-rail focus:ring-4 focus:ring-rail/10" />
       {mode === "estimate" && (
         <div className="mt-2 flex flex-wrap gap-2">
           {[-5, 5, 10, 15, 30].map((n) => (
@@ -482,19 +477,19 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
       )}
 
       <label className="mt-4 block text-sm font-medium" htmlFor="edit-reason">Reason {needsReason ? "(required)" : "(optional)"}</label>
-      <select id="edit-reason" value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-300 px-3">
+      <select id="edit-reason" value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-rail focus:ring-4 focus:ring-rail/10">
         <option value="">Choose a reason…</option>
         {(mode === "correct" ? ["Typed the wrong time", "Tapped too late", "Tapped by mistake", "Other"] : REASONS).map((r) => <option key={r}>{r}</option>)}
       </select>
 
-      <div className="mt-4 rounded-xl bg-slate-50 p-3">
-        <div className="mb-1 text-sm font-semibold">Impact before you save</div>
+      <div className="mt-4 rounded-2xl border border-slate-200 bg-paper p-3.5">
+        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">Impact before you save</div>
         {error ? (
           <>
             <ErrorNote error={error} />
             {earliest && (
               <button onClick={() => setValue(toIstInput(earliest))}
-                className="mt-2 h-10 rounded-lg border border-[#0b3d91] bg-white px-3 text-sm font-medium text-[#0b3d91]">
+                className="mt-2 h-10 rounded-lg border border-rail bg-white px-3 text-sm font-medium text-rail">
                 Use the earliest possible time ({hhmm(earliest)})
               </button>
             )}
@@ -522,7 +517,7 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
       </div>
 
       <button onClick={save} disabled={saving || !!error || !preview || (needsReason && !reason)}
-        className="mt-4 h-12 w-full rounded-xl bg-[#0b3d91] font-semibold text-white disabled:opacity-50">
+        className="mt-4 h-12 w-full rounded-xl bg-rail font-semibold text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-50 disabled:shadow-none">
         {saving ? "Saving…" : needsReason && !reason ? "Choose a reason to save" : "Save"}
       </button>
       <p className="mt-2 text-center text-xs text-slate-600">Nothing is ever overwritten. Every change is kept in the trail with your name.</p>

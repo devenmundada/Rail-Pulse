@@ -37,6 +37,8 @@ Within ~5 seconds the passenger screen shows the new times, the reason, and the 
 
 > Journeys are created relative to the time of the last reset. If nobody has recorded anything for 60 minutes, the next visit starts fresh journeys automatically (old journeys are archived, never deleted, and become read-only). You can also press **Reset demo journeys** as an operator or admin at any time.
 
+**Design.** Built to look like the railway it serves: Indian Railways navy, yellow station nameboards with Hindi and English names, a platform-style display board for each station, and signal-lamp colours for lateness everywhere (green on time, yellow up to 15 min late, red beyond). Big condensed numerals for times, one big button for the crew, and a route strip on every train card showing where the train is.
+
 ## How it works (one minute)
 - **Map:** each train's timetable stores, per section, the *scheduled* and *fastest possible* run, and per station the *scheduled* and *shortest possible* halt. The difference is **slack**: time a late train can win back.
 - **Sensor:** the operator records `Arrived` / `Departed` (one tap), or estimates a future time with a reason.

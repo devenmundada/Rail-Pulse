@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Calculator, ChevronRight, MapPin, Search, Smartphone, TrainFront } from "lucide-react";
 import { useAuth } from "../auth";
 import { usePoll } from "../lib";
-import { Search } from "lucide-react";
-import { Card, DelayAt, ErrorNote, Layout, Spinner } from "../components/ui";
+import { HINDI } from "../stations";
+import { Card, DelayAt, ErrorNote, Eyebrow, Layout, LiveBadge, RouteStrip, Skeleton, TrainPlate } from "../components/ui";
 
-const POPULAR = ["NGP", "NDLS", "SC", "MMCT", "BPQ"];
+const POPULAR = ["NDLS", "NGP", "SC", "MMCT", "BPQ", "CSMT"];
 
 export default function PassengerHome() {
   const { call } = useAuth();
@@ -20,51 +21,93 @@ export default function PassengerHome() {
     return () => clearTimeout(id);
   }, [q, call]);
 
-  const shownStations = q ? stations : stations.filter((s) => POPULAR.includes(s.code));
+  const shownStations = q ? stations : POPULAR.map((c) => stations.find((s) => s.code === c)).filter(Boolean);
 
   return (
     <Layout>
-      <h1 className="text-2xl font-bold">Where is my train, really?</h1>
-      <p className="mb-4 text-slate-700">Live times reported by the train crew. Search a train or a station. No account needed.</p>
-      <label className="relative mb-5 block">
-        <span className="sr-only">Search trains or stations</span>
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" aria-hidden />
-        <input value={q} onChange={(e) => setQ(e.target.value)} type="search"
-          placeholder="Train or station, e.g. 12722, Nagpur"
-          className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 text-base shadow-sm" />
-      </label>
+      <section className="mb-7">
+        <h1 className="font-display text-4xl font-bold uppercase leading-none tracking-tight text-rail sm:text-5xl">
+          When will my train really arrive?
+        </h1>
+        <p className="mt-2 max-w-xl text-slate-600">
+          Times reported by the crew on board and recalculated for every station ahead. No account, no app to install.
+        </p>
+        <label className="relative mt-5 block">
+          <span className="sr-only">Search trains or stations</span>
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" aria-hidden />
+          <input value={q} onChange={(e) => setQ(e.target.value)} type="search"
+            placeholder="Train number, name or station"
+            className="h-14 w-full rounded-2xl border border-slate-300 bg-white pl-12 pr-4 text-base shadow-card outline-none transition focus:border-rail focus:ring-4 focus:ring-rail/10" />
+        </label>
+      </section>
 
-      <h2 className="mb-2 font-semibold text-slate-700">Trains today</h2>
+      <div className="mb-3 flex items-center justify-between">
+        <Eyebrow>{q ? "Matching trains" : "Running now"}</Eyebrow>
+        <LiveBadge />
+      </div>
       <ErrorNote error={runs.error} />
-      {runs.loading && !runs.data ? <Spinner /> : (
+      {runs.loading && !runs.data ? <Skeleton rows={3} /> : (
         <div className="space-y-3">
           {(runs.data || []).map((r) => (
-            <Link key={r.id} to={`/train/${r.id}`} className="block">
-              <Card className="hover:border-[#0b3d91]">
+            <Link key={r.id} to={`/train/${r.id}`} className="group block">
+              <Card className="transition group-hover:border-rail/40 group-hover:shadow-lift">
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="font-semibold">{r.train.number} · {r.train.name}</div>
-                    <div className="text-sm text-slate-500">{r.from} → {r.to}</div>
-                    <div className="mt-1 text-sm">{r.position}</div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <TrainPlate number={r.train.number} />
+                      <span className="text-lg font-semibold leading-tight">{r.train.name}</span>
+                    </div>
+                    <div className="mt-1 text-sm text-slate-500">{r.from} → {r.to}</div>
                   </div>
                   <DelayAt min={r.delay_min} at={r.delay_at} />
+                </div>
+                <RouteStrip strip={r.strip} className="mt-4" />
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-ink">
+                    <TrainFront className="h-4 w-4 shrink-0 text-rail" aria-hidden /><span className="truncate">{r.position}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-0.5 font-semibold text-rail">Times <ChevronRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden /></span>
                 </div>
               </Card>
             </Link>
           ))}
-          {runs.data?.length === 0 && <p className="text-slate-500">No trains match “{q}”.</p>}
+          {runs.data?.length === 0 && <Card className="text-center text-slate-600">No trains match “{q}”. Try a train number like 12722.</Card>}
         </div>
       )}
 
-      <h2 className="mb-2 mt-6 font-semibold text-slate-700">{q ? "Stations" : "Popular stations"}</h2>
-      <div className="flex flex-wrap gap-2">
+      <Eyebrow className="mb-3 mt-9">{q ? "Matching stations" : "Station boards"}</Eyebrow>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {shownStations.map((s) => (
           <Link key={s.code} to={`/station/${s.code}`}
-            className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm hover:border-[#0b3d91]">
-            {s.name} <span className="text-slate-400">{s.code}</span>
+            className="group flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-card transition hover:border-rail/40">
+            <span className="min-w-0">
+              {HINDI[s.code] && <span lang="hi" className="block truncate font-deva text-xs text-slate-500">{HINDI[s.code]}</span>}
+              <span className="block truncate font-semibold">{s.name}</span>
+            </span>
+            <span className="shrink-0 rounded bg-board px-1.5 font-display text-sm font-bold tracking-wider text-black ring-1 ring-black/70">{s.code}</span>
           </Link>
         ))}
+        {q && shownStations.length === 0 && <p className="col-span-full text-sm text-slate-500">No station matches “{q}”.</p>}
       </div>
+
+      <section className="mt-10 rounded-2xl bg-rail p-5 text-white sm:p-6" aria-label="How RailPulse knows">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-board">How RailPulse knows</div>
+        <ol className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-3">
+          {[
+            [Smartphone, "The crew reports", "The train manager taps “Arrived” or “Departed”, or gives an estimate with a reason."],
+            [Calculator, "Every station is recalculated", "Delays carry forward, minus the spare minutes the timetable has between stations."],
+            [MapPin, "You see your station", "Pick where you get off. Every change shows who made it, when and why."],
+          ].map(([Icon, title, text], i) => (
+            <li key={title} className="flex gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 font-display text-lg font-bold text-board">{i + 1}</span>
+              <span>
+                <span className="flex items-center gap-1.5 font-semibold"><Icon className="h-4 w-4 text-white/70" aria-hidden />{title}</span>
+                <span className="mt-0.5 block text-sm text-white/75">{text}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
     </Layout>
   );
 }
