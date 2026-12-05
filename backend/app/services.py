@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from .config import settings
 from .db import aware, utcnow
-from .engine import Source, StopFacts, StopPlan, StopPrediction, diff, earliest_possible, recompute
+from .engine import (Source, StopFacts, StopLearned, StopPlan, StopPrediction, best_case, diff, earliest_possible,
+                     learn, recompute, with_learned)
 from .models import ACTUAL, CONFIRM, OVERRIDE, EtaRevision, RouteStop, RunEvent, TrainRun, User
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -53,6 +54,27 @@ def run_events(db: Session, run_id: int) -> list[RunEvent]:
     q = (select(RunEvent).where(RunEvent.run_id == run_id)
          .options(selectinload(RunEvent.author)).order_by(RunEvent.id))
     return list(db.execute(q).scalars())
+
+
+HISTORY_ROWS = 3000   # newest ACTUAL records read per train for learning (keeps the query bounded)
+
+
+def learned_for(db: Session, run: TrainRun, stops: list[RouteStop]) -> dict[int, StopLearned]:
+    """Typical section and halt times for this train, learned from its earlier journeys' actual times."""
+    rows = db.execute(
+        select(RunEvent.run_id, RunEvent.stop_seq, RunEvent.kind, RunEvent.event_type, RunEvent.value_time)
+        .join(TrainRun, TrainRun.id == RunEvent.run_id)
+        .where(TrainRun.train_number == run.train_number, TrainRun.id != run.id,
+               TrainRun.scheduled_start < run.scheduled_start, RunEvent.event_type == ACTUAL)
+        .order_by(RunEvent.id.desc()).limit(HISTORY_ROWS)).all()
+    if not rows:
+        return {}
+    by_run: dict[int, list[dict]] = {}
+    for r in reversed(rows):                                  # oldest first, so corrections win
+        by_run.setdefault(r.run_id, []).append(dict(r._mapping))
+    past = db.execute(select(TrainRun).where(TrainRun.id.in_(by_run))
+                      .order_by(TrainRun.scheduled_start.desc())).scalars()
+    return learn([(plan_for(p, stops), facts_from(by_run[p.id])) for p in past])
 
 
 def facts_from(events: list[RunEvent | dict]) -> dict[int, StopFacts]:
@@ -188,13 +210,16 @@ def validate_event(plan: list[StopPlan], names: dict[int, str], facts: dict[int,
 # ───────────────────────────── recording ─────────────────────────────
 
 def compute(db: Session, run: TrainRun, now: datetime, extra: dict | None = None):
+    """Expected times for one run. The plan carries the typical figures learned from earlier
+    journeys, so `preds` is the LIKELY forecast (see engine/learn.py)."""
     stops = route_stops(db, run.train_number)
-    plan = plan_for(run, stops)
+    learned = learned_for(db, run, stops)
+    plan = with_learned(plan_for(run, stops), learned)
     events = run_events(db, run.id)
     facts = facts_from(events + ([extra] if extra else []))
     # An archived run is frozen: its unreported times no longer slide with the clock.
     preds = recompute(plan, facts, None if run.status == "ARCHIVED" else now)
-    return stops, plan, events, facts, preds
+    return stops, plan, events, facts, preds, learned
 
 
 def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, seq: int,
@@ -213,7 +238,7 @@ def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, s
         if dup is not None:
             return {"duplicate": True, "event_id": dup.id, "changes": []}
 
-    stops, plan, events, facts, before = compute(db, run, now)
+    stops, plan, events, facts, before, _learned = compute(db, run, now)
     names = {s.seq: s.station.name for s in stops}
     stored = validate_event(plan, names, facts, {p.seq: p for p in before}, now,
                             etype, kind, seq, value, reason)
@@ -255,8 +280,13 @@ def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, s
 
 # ───────────────────────────── read models ─────────────────────────────
 
-def _tp(tp, sched: datetime | None) -> dict:
+def _tp(tp, sched: datetime | None, best=None) -> dict:
+    # Best case: only shown where it is earlier than the likely time (nothing to add otherwise).
+    show_best = best is not None and best.value is not None and tp.value is not None and best.value < tp.value \
+        and tp.source not in (Source.ACTUAL, Source.OPERATOR)
     return {
+        "best": best.value.isoformat() if show_best else None,
+        "best_delay_min": round((best.value - sched).total_seconds() / 60) if (show_best and sched) else None,
         "value": tp.value.isoformat() if tp.value else None,
         "source": tp.source.value if tp.source else None,
         "delay_min": round((tp.value - sched).total_seconds() / 60) if (tp.value and sched) else None,
@@ -269,7 +299,8 @@ def _tp(tp, sched: datetime | None) -> dict:
 
 def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
     now = aware(now) or utcnow()
-    stops, plan, events, facts, preds = compute(db, run, now)
+    stops, plan, events, facts, preds, learned = compute(db, run, now)
+    best = {p.seq: p for p in best_case(plan, facts, None if run.status == "ARCHIVED" else now)}
     names = {s.seq: s.station.name for s in stops}
     codes = {s.seq: s.station_code for s in stops}
     # Spare time in the timetable (what a late train can win back): per section from the previous
@@ -288,6 +319,18 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
         if s.arr_offset_min is None or s.dep_offset_min is None:
             return None
         return max(0, (s.dep_offset_min - s.arr_offset_min) - s.min_halt_min)
+
+    def section(seq: int) -> dict | None:
+        """What we know about the section from the previous station: timetable, fastest, typical."""
+        s, prev = by_seq[seq], prev_of.get(seq)
+        if prev is None or s.arr_offset_min is None or prev.dep_offset_min is None:
+            return None
+        k = learned.get(seq)
+        typical = k.run.typical_min if k else None
+        sched_run = s.arr_offset_min - prev.dep_offset_min
+        return {"scheduled_min": sched_run, "fastest_min": s.min_run_min, "typical_min": typical,
+                "samples": k.run.samples if k else 0,
+                "likely_slack_min": max(0, sched_run - typical) if typical is not None else None}
     order = [s.seq for s in stops]
 
     def passed(seq: int) -> bool:
@@ -359,12 +402,13 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
             "name": names[p.seq],
             "sched_arr": p.sched_arr.isoformat() if p.sched_arr else None,
             "sched_dep": p.sched_dep.isoformat() if p.sched_dep else None,
-            "arr": _tp(p.arr, p.sched_arr),
-            "dep": _tp(p.dep, p.sched_dep),
+            "arr": _tp(p.arr, p.sched_arr, best[p.seq].arr),
+            "dep": _tp(p.dep, p.sched_dep, best[p.seq].dep),
             "passed": passed(p.seq),
             "is_commercial": next(s.is_commercial for s in stops if s.seq == p.seq),
             "run_slack_min": run_slack(p.seq),
             "halt_slack_min": halt_slack(p.seq),
+            "section": section(p.seq),
         } for p in preds],
     }
 
@@ -406,7 +450,7 @@ def trail(db: Session, run: TrainRun) -> list[dict]:
 
 def stop_history(db: Session, run: TrainRun, seq: int, kind: str, now: datetime | None = None) -> dict:
     now = aware(now) or utcnow()
-    stops, plan_list, _events, _facts, preds = compute(db, run, now)
+    stops, plan_list, _events, _facts, preds, _learned = compute(db, run, now)
     stop = next((s for s in stops if s.seq == seq), None)
     if stop is None:
         raise HTTPException(404, "Station not on this route.")

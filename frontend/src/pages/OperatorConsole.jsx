@@ -13,7 +13,7 @@ import { StopHistorySheet, Trail } from "../components/history";
 import { RouteTimeline } from "../components/route";
 import { TrainHeader } from "../components/train";
 import {
-  ArchivedNote, BackLink, Card, DelayChip, ErrorNote, Eyebrow, Layout, Sheet, Skeleton, SourceBadge, Tabs, Time, Toast,
+  ArchivedNote, BackLink, BestCase, Card, DelayChip, ErrorNote, Eyebrow, Layout, Sheet, Skeleton, SourceBadge, Tabs, Time, Toast,
 } from "../components/ui";
 
 const REASONS = [
@@ -349,6 +349,7 @@ function TimeTile({ stop, kind, readOnly, onPick }) {
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
         <DelayChip min={p.delay_min} /><span>sched {hhmm(sched)}</span>
       </div>
+      {p.best && <div className="mt-1"><BestCase point={p} /></div>}
       {/* Only flag what isn't the default "calculated" time, to keep the list quiet. */}
       {(p.source === "OPERATOR" || p.source === "ACTUAL" || p.clock_adjusted || p.needs_review) && (
         <div className="mt-1.5"><SourceBadge point={p} /></div>
@@ -372,6 +373,12 @@ function TimeActionSheet({ pick, busy, onClose, onConfirm, onChange, onHistory }
           <Time iso={p.value} display className="text-5xl font-bold leading-none" /><DelayChip min={p.delay_min} big />
         </div>
         <div className="mt-1 text-sm text-slate-700">Scheduled {hhmm(sched)}</div>
+        {p.best && (
+          <div className="mt-2 border-t border-black/5 pt-2 text-sm text-slate-700">
+            Likely time, from how late trains really ran here before. Best case{" "}
+            <b className="tabular text-go">{hhmm(p.best)}</b> if every spare minute is won back.
+          </div>
+        )}
       </div>
       <div className="mt-4 grid gap-2">
         {!mine && (

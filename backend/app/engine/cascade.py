@@ -8,9 +8,16 @@ arrival and departure at every station.
 
 The rule, in one sentence:
     a late train can win back time only where the timetable has slack
-    (a section scheduled slower than the fastest possible run, or a halt
-    longer than the shortest possible halt), and it never leaves a
-    passenger station before its scheduled departure.
+    (a section scheduled slower than the train really needs, or a halt
+    longer than it really needs), and it never leaves a passenger station
+    before its scheduled departure.
+
+Two figures per section and per halt:
+    fastest  - what is physically possible. Sets the floor for crew estimates and
+               gives the BEST CASE (every spare minute won back).
+    typical  - what late trains really took on past journeys (learned, see learn.py).
+               Gives the LIKELY time, which is the one shown and stored.
+    With no history, typical = fastest, so likely and best case are the same.
 
 Which value wins at a station:
     ACTUAL (it happened)  >  OPERATOR (crew estimate)  >  SYSTEM (calculated)  >  TIMETABLE
@@ -21,7 +28,7 @@ terminus settles the whole journey.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 
@@ -45,6 +52,17 @@ class StopPlan:
     min_run_min: int = 0                # fastest possible run from the previous station
     min_halt_min: int = 0               # shortest possible halt at this station
     is_commercial: bool = True          # passengers board here -> never leave early
+    typical_run_min: int | None = None  # learned from past journeys (None = no history yet)
+    typical_halt_min: int | None = None
+
+    @property
+    def recovery_run_min(self) -> int:
+        """The run time a late train is expected to manage: typical if known, never below fastest."""
+        return max(self.min_run_min, self.typical_run_min if self.typical_run_min is not None else 0)
+
+    @property
+    def recovery_halt_min(self) -> int:
+        return max(self.min_halt_min, self.typical_halt_min if self.typical_halt_min is not None else 0)
 
 
 @dataclass
@@ -106,7 +124,7 @@ def _not_before(t: datetime, now: datetime | None) -> tuple[datetime, bool]:
 def arrival_from(prev_dep: datetime, prev_sched_dep: datetime, stop: StopPlan) -> datetime:
     """Expected arrival, given when the train left (or will leave) the previous station."""
     late = prev_dep - prev_sched_dep
-    slack = (stop.sched_arr - prev_sched_dep) - _mins(stop.min_run_min)
+    slack = (stop.sched_arr - prev_sched_dep) - _mins(stop.recovery_run_min)
     slack = max(slack, ZERO)
     if late > ZERO:
         return stop.sched_arr + max(ZERO, late - slack)   # win back up to the slack
@@ -116,7 +134,7 @@ def arrival_from(prev_dep: datetime, prev_sched_dep: datetime, stop: StopPlan) -
 def departure_from(arr: datetime, stop: StopPlan) -> datetime:
     """Expected departure, given the arrival at this station."""
     late = arr - stop.sched_arr
-    halt_slack = max((stop.sched_dep - stop.sched_arr) - _mins(stop.min_halt_min), ZERO)
+    halt_slack = max((stop.sched_dep - stop.sched_arr) - _mins(stop.recovery_halt_min), ZERO)
     if late > ZERO:
         return stop.sched_dep + max(ZERO, late - halt_slack)  # shorten the halt
     if stop.is_commercial:
@@ -207,6 +225,17 @@ def recompute(plan: list[StopPlan], facts: dict[int, StopFacts],
         prev_dep_actual = dep.source == Source.ACTUAL
 
     return out
+
+
+def fastest_only(plan: list[StopPlan]) -> list[StopPlan]:
+    """The same timetable without learned figures: every spare minute is won back."""
+    return [replace(s, typical_run_min=None, typical_halt_min=None) for s in plan]
+
+
+def best_case(plan: list[StopPlan], facts: dict[int, StopFacts],
+              now: datetime | None = None) -> list[StopPrediction]:
+    """Best case: the train wins back every spare minute (fastest run, shortest halt everywhere)."""
+    return recompute(fastest_only(plan), facts, now)
 
 
 def earliest_possible(plan: list[StopPlan], facts: dict[int, StopFacts], now: datetime | None,

@@ -31,6 +31,11 @@ function TimeCell({ point, sched, align }) {
         {hhmm(point.value)}
         {Icon && <Icon className="h-3.5 w-3.5" aria-label={tip} />}
       </div>
+      {point.best && (
+        <div className="mt-0.5 text-[11px] text-slate-500" title="Best case: every spare minute won back">
+          best <span className="tabular font-semibold text-go">{hhmm(point.best)}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -43,6 +48,22 @@ function Track({ top, bottom, children }) {
       <span className={`absolute left-1/2 top-0 h-1/2 w-1.5 -translate-x-1/2 ${c(top)}`} />
       <span className={`absolute bottom-0 left-1/2 h-1/2 w-1.5 -translate-x-1/2 ${c(bottom)}`} />
       {children}
+    </div>
+  );
+}
+
+// Spare time on a section: what the timetable allows (best case) and what late trains really won
+// back on past journeys (likely), when there is enough history.
+function SectionPill({ s }) {
+  const sec = s.section;
+  const learned = sec && sec.typical_min !== null && sec.typical_min !== undefined;
+  const tip = learned
+    ? `Timetable ${sec.scheduled_min} min, fastest possible ${sec.fastest_min} min, late trains usually took ${sec.typical_min} min (${sec.samples} past journeys)`
+    : "Spare time in the timetable on this section: a late train can make up to this much";
+  return (
+    <div className="inline-flex flex-wrap items-center gap-x-1 rounded-full bg-go-soft px-2 py-0.5 font-medium text-go" title={tip}>
+      {s.run_slack_min} min spare
+      {learned && <span className="font-normal text-slate-600">· usually {sec.likely_slack_min} won back</span>}
     </div>
   );
 }
@@ -106,9 +127,7 @@ export function RouteTimeline({ run, mineSeq, onPick, className = "" }) {
                       {i === betweenIdx && (
                         <div className="font-semibold text-rail">Running · next {s.name}</div>
                       )}
-                      {s.run_slack_min >= 5 && (
-                        <div className="inline-flex items-center gap-1 rounded-full bg-go-soft px-2 py-0.5 font-medium text-go" title="Spare time in the timetable on this section: a late train can make up to this much">{s.run_slack_min} min spare</div>
-                      )}
+                      {s.run_slack_min >= 5 && <SectionPill s={s} />}
                     </div>
                     <span />
                   </div>

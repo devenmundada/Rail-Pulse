@@ -30,8 +30,8 @@ Every day, millions of Indian Railways passengers wait without knowing when thei
 | Admin | `admin@railpulse.demo` | Update any train, reset demo |
 
 **Best demo:** open two windows side by side (or one normal and one private window). Log in as `op.dakshin` on the left and as `passenger` on the right (open 12722). Tap **Arrived at Agra** (you get 5 seconds to **Undo**), then **Departed from Agra**. A **next station check** appears ("Expected arrival at Jhansi 00:54 · Looks right / Change"). Press **Change**, or tap any upcoming time ("Arrives" / "Leaves" tiles) and choose **Change this time** for the Jhansi arrival with a reason and watch the impact preview:
-- **+20 min**: only Jhansi changes. The timetable has 49 min of spare time before Nagpur, so the train makes it up (the preview says so).
-- **+60 min**: the delay cascades to Itarsi and Nagpur (Nagpur about 11 min late).
+- **+20 min**: Jhansi and Itarsi change; Nagpur stays on time. The timetable has spare time before Nagpur, so the train makes it up (the preview says so).
+- **+60 min**: the delay cascades: Nagpur is **likely about 33 min late, best case 11**. The likely time uses how late trains really ran on each section before; the best case assumes every spare minute is won back. By Ballarshah it is almost gone (Chandrapur → Ballarshah is scheduled 33 min but late trains need about 15).
 
 Within ~5 seconds the passenger screen shows the new times, the reason, and the history of every change (tap a station: timeline plus a plan-vs-actual chart). Passengers are asked for their station first. The **Route** panel shows every station in one look: scheduled vs expected/actual arrival and departure (green on time, amber/red late), the track filled up to the train, the train drawn at its station or between two, and how many minutes of spare time each section has (e.g. Chandrapur → Ballarshah: 20 min).
 
@@ -41,9 +41,10 @@ Within ~5 seconds the passenger screen shows the new times, the reason, and the 
 
 ## How it works (one minute)
 - **Map:** each train's timetable stores, per section, the *scheduled* and *fastest possible* run, and per station the *scheduled* and *shortest possible* halt. The difference is **slack**: time a late train can win back.
+- **Memory:** from earlier journeys of the same train, RailPulse learns the **typical** time each section and halt really takes when the train is running late (median of the latest late runs; on-time runs are ignored because an on-time train has no reason to hurry). Every "Arrived"/"Departed" tap adds to it.
 - **Sensor:** the operator records `Arrived` / `Departed` (one tap), or estimates a future time with a reason.
 - **Calculator:** after every input, one forward pass recalculates every later station:
-  - late → lateness shrinks by the section slack while running, and by the halt slack at a station (never below on-time)
+  - late → lateness shrinks by the slack while running and at stations (never below on-time). The time shown is the **likely** one (typical figures); the **best case** (fastest figures, every spare minute won back) is shown next to it when it is earlier. Crew estimates are still checked against the fastest figure.
   - early → stays early, but **never leaves a passenger station before its scheduled time**
   - precedence: **actual > crew estimate > calculated > timetable**
   - an estimate that becomes impossible is **flagged for review**, never silently replaced
@@ -63,7 +64,8 @@ Full rules and every edge case: [SPEC.md](SPEC.md).
 
 ## What is mocked
 - **Timetables** for 3 trains (12722 Dakshin Express, 12951 Mumbai Rajdhani, 12105 Vidarbha Express): realistic, not official.
-- **Fastest run / shortest halt** per section: estimates (~90–95% of scheduled, plus known slack such as Chandrapur → Ballarshah: 33 min scheduled, ~10–13 min actual). In production these are **learned from the actual times this app collects**; an actual run faster than our "fastest" is already flagged as a learning signal.
+- **Fastest run / shortest halt** per section: estimates (~90–95% of scheduled, plus known slack such as Chandrapur → Ballarshah: 33 min scheduled, ~10–13 min actual). An actual run faster than our "fastest" is flagged as a learning signal.
+- **Past journeys** (10 per train) are **simulated** so the typical section times have something to learn from. They are stored exactly like reported journeys (archived runs with actual times), so in production the history is simply what crews reported.
 - **Demo journeys** are created relative to the current time so the demo works at any hour. *Reset demo journeys* archives old runs (never deletes them) and starts new ones. After `DEMO_AUTO_RESET_MINUTES` (default 60, `0` = off) without any recorded activity, the next visit to a train list or station board does this automatically. A unique row in `demo_refreshes` makes sure only one request refreshes, even with several serverless instances.
 - **Users** are seeded. Passengers can self-register; operators are created by the railway.
 - **Connectivity:** operators are assumed online; an offline queue is future work.
@@ -110,4 +112,4 @@ npm run dev                                # http://localhost:5173
 - Share of stations with a crew update; share of estimates that needed review
 
 ## Roadmap
-Offline queue for operators · passenger notifications ("your train is now 40 min late") · learn fastest-run times from collected actuals · station-master persona · cross-train conflicts (platform/track capacity) · GPS/RTIS feed as an extra sensor.
+Offline queue for operators · passenger notifications ("your train is now 40 min late") · learn by time of day and season, and let typical times also predict delays that grow · station-master persona · cross-train conflicts (platform/track capacity) · GPS/RTIS feed as an extra sensor.

@@ -95,7 +95,7 @@ export default function PassengerHome() {
         <ol className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-3">
           {[
             [Smartphone, "The crew reports", "The train manager taps “Arrived” or “Departed”, or gives an estimate with a reason."],
-            [Calculator, "Every station is recalculated", "Delays carry forward, minus the spare minutes the timetable has between stations."],
+            [Calculator, "Every station is recalculated", "Delays carry forward, minus the spare minutes late trains really win back on each section, learned from past journeys."],
             [MapPin, "You see your station", "Pick where you get off. Every change shows who made it, when and why."],
           ].map(([Icon, title, text], i) => (
             <li key={title} className="flex gap-3">

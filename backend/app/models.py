@@ -105,8 +105,9 @@ class RunEvent(Base):
 
 
 class DemoRefresh(Base):
-    """Demo only: one row per automatic refresh of stale demo journeys. `replaces` is unique, so when
-    several serverless instances notice the same stale demo at once, only one of them refreshes it."""
+    """Demo only: one row per automatic refresh of stale demo journeys (and one per train for the
+    simulated history, "history-<number>"). `replaces` is unique, so when several serverless
+    instances notice the same stale demo at once, only one of them acts on it."""
     __tablename__ = "demo_refreshes"
     id: Mapped[int] = mapped_column(primary_key=True)
     replaces: Mapped[str] = mapped_column(String(40), unique=True)   # "after-run-<newest run id>"

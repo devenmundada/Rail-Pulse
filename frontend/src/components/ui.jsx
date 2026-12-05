@@ -127,6 +127,19 @@ export function DelayAt({ min, at, big = false }) {
   );
 }
 
+// Likely vs best case. The time shown everywhere is the likely one: how this train really ran on
+// past journeys. The best case assumes every spare minute in the timetable is won back. The API
+// only sends `best` where it is earlier than the likely time.
+export function BestCase({ point, className = "" }) {
+  if (!point?.best) return null;
+  return (
+    <span className={`whitespace-nowrap text-xs text-slate-500 ${className}`}
+      title="If the train wins back every spare minute in the timetable">
+      best case <span className="tabular font-semibold text-go">{hhmm(point.best)}</span>
+    </span>
+  );
+}
+
 const SOURCES = {
   TIMETABLE: ["Timetable", "bg-slate-100 text-slate-700", CalendarClock],
   SYSTEM: ["Calculated", "bg-rail-soft text-rail", Calculator],

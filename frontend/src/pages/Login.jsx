@@ -13,12 +13,16 @@ const DEMO = [
 const DEMO_PASSWORD = "railpulse123";
 
 // The product in one picture: a delay reported at Agra shrinks wherever the timetable has spare time.
-const STORY = [   // exact engine output for 12722 (allowances: Agra halt 3, Agra-Jhansi 10, Jhansi halt 7, Jhansi-Itarsi 20, ...)
-  { code: "AGC", name: "Agra Cantt", late: 50, note: "crew reports 50 late" },
-  { code: "VGLJ", name: "Jhansi", late: 37, note: "13 min won back" },
-  { code: "ET", name: "Itarsi Jn", late: 10, note: "27 min won back" },
-  { code: "NGP", name: "Nagpur", late: 0, note: "back on time" },
+// Exact engine output for 12722 after "arrived Agra 50 min late": likely (learned from past journeys)
+// and best case (every spare minute won back).
+const STORY = [
+  { code: "AGC", name: "Agra Cantt", late: 50, best: null, note: "crew reports" },
+  { code: "VGLJ", name: "Jhansi", late: 43, best: 37 },
+  { code: "ET", name: "Itarsi Jn", late: 27, best: 10 },
+  { code: "NGP", name: "Nagpur", late: 16, best: 0 },
+  { code: "BPQ", name: "Ballarshah", late: 0, best: 0, note: "needs ~15 of 33 min" },
 ];
+const signed = (m) => (m ? `+${m}` : "0");
 const lampTone = (m) => (m === 0 ? "go" : m <= 15 ? "caution" : "stop");
 
 export default function Login() {
@@ -71,7 +75,7 @@ export default function Login() {
             wins back, and passengers see it within seconds. Every change is kept with who made it and why.
           </p>
 
-          <ol className="mt-8 rounded-2xl bg-rail-deep/70 p-4 ring-1 ring-white/10" aria-label="Example: a 50 minute delay at Agra is made up by Nagpur">
+          <ol className="mt-8 rounded-2xl bg-rail-deep/70 p-4 ring-1 ring-white/10" aria-label="Example: a 50 minute delay at Agra shrinks to 16 minutes by Nagpur and is gone by Ballarshah">
             {STORY.map((s, i) => (
               <li key={s.code} className="relative flex items-center gap-3 py-1.5">
                 {i < STORY.length - 1 && <span className="absolute left-[7px] top-6 h-full w-0.5 bg-white/25" aria-hidden />}
@@ -80,12 +84,17 @@ export default function Login() {
                 </span>
                 <span className="w-12 font-display text-sm font-bold tracking-wider text-board">{s.code}</span>
                 <span className="flex-1 text-sm text-white/90">{s.name}</span>
-                <span className="time text-lg font-semibold">{s.late ? `+${s.late}` : "0"}<span className="ml-0.5 font-sans text-xs text-white/60">min</span></span>
-                <span className="hidden w-32 text-right text-xs text-white/60 sm:block">{s.note}</span>
+                <span className="time text-lg font-semibold">{signed(s.late)}<span className="ml-0.5 font-sans text-xs text-white/60">min</span></span>
+                <span className="w-20 text-right text-xs text-white/60 sm:w-44">
+                  {s.best !== null && s.best !== s.late ? <>best case <b className="time text-sm text-white/90">{signed(s.best)}</b></> : s.note}
+                </span>
               </li>
             ))}
           </ol>
-          <p className="mt-2 text-xs text-white/55">The timetable has spare minutes between stations. RailPulse knows where they are.</p>
+          <p className="mt-2 text-xs text-white/55">
+            The timetable has spare minutes between stations. RailPulse learns from past journeys how many a late
+            train really wins back, and shows the best case too.
+          </p>
         </div>
         <p className="mt-8 hidden text-xs text-white/50 lg:block">A product case for Indian Railways · timetables are realistic demo data</p>
       </section>

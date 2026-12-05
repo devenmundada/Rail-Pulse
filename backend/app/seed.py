@@ -1,11 +1,13 @@
 """Mocked reference data and demo runs (see README "What is mocked").
 
 Timetables are realistic but not official. "Fastest run" and "shortest halt" values are
-estimates (about 90-95% of the scheduled run, plus known slack such as Chandrapur -> Ballarshah);
-in production they would be learned from the actual times this app collects.
+estimates (about 90-95% of the scheduled run, plus known slack such as Chandrapur -> Ballarshah).
+Past journeys (HISTORY_DAYS per train) are simulated so the engine has something to learn
+typical section times from; in production that history is simply the journeys crews reported.
 """
 from __future__ import annotations
 
+import random
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
@@ -14,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import aware, utcnow
-from .engine import recompute
+from .engine import StopPlan, recompute
 from .models import (ACTUAL, ADMIN, OPERATOR, OVERRIDE, PASSENGER, DemoRefresh, RouteStop, RunEvent, Station,
                      Train, TrainRun, User)
 from .security import hash_password
@@ -80,6 +82,74 @@ def seed_reference(db: Session) -> None:
         if db.execute(select(User).where(User.email == email)).scalar_one_or_none() is None:
             db.add(User(email=email, name=name, role=role, password_hash=hash_password(DEMO_PASSWORD)))
     db.commit()
+    seed_history(db)
+
+
+HISTORY_DAYS = 10        # simulated past journeys per train (see seed_history)
+
+
+def _simulate(rng: random.Random, plan: list[StopPlan], late_at_start: int,
+              effort: dict[int, float]) -> list[tuple[int, str, datetime]]:
+    """One plausible past journey: (seq, kind, actual time) for every arrival and departure.
+    A late train runs each section `effort` of the way from its scheduled to its fastest time
+    (sections differ: some always run fast, like Chandrapur -> Ballarshah); on time it keeps to
+    the timetable with a minute or two of noise."""
+    out: list[tuple[int, str, datetime]] = []
+    t = plan[0].sched_dep + timedelta(minutes=late_at_start)
+    out.append((plan[0].seq, "dep", t))
+    for prev, stop in zip(plan, plan[1:]):
+        sched_run = (stop.sched_arr - prev.sched_dep).total_seconds() / 60
+        late = (t - prev.sched_dep).total_seconds() / 60
+        if late >= 5:
+            run = sched_run - effort[stop.seq] * (sched_run - stop.min_run_min) + rng.uniform(-1.5, 1.5)
+        else:
+            run = sched_run + rng.uniform(-1, 2)
+        t = t + timedelta(minutes=round(max(run, stop.min_run_min)))
+        out.append((stop.seq, "arr", t))
+        if stop.sched_dep is None:
+            break
+        sched_halt = (stop.sched_dep - stop.sched_arr).total_seconds() / 60
+        halt = stop.min_halt_min + 0.5 * (sched_halt - stop.min_halt_min) + rng.uniform(-0.5, 0.5)
+        dep = t + timedelta(minutes=max(stop.min_halt_min, round(halt)))
+        t = max(dep, stop.sched_dep) if stop.is_commercial else dep   # never leave passengers early
+        out.append((stop.seq, "dep", t))
+    return out
+
+
+def seed_history(db: Session, now: datetime | None = None) -> None:
+    """Simulated past journeys, once per train (a marker row makes it idempotent and race-safe).
+    Stored like any reported journey (archived runs + ACTUAL events), so the engine learns from
+    them exactly as it would from real crew reports."""
+    now = (aware(now) or utcnow()).replace(second=0, microsecond=0)
+    for (number, _name) in ROUTES:
+        if db.execute(select(DemoRefresh).where(DemoRefresh.replaces == f"history-{number}")).first():
+            continue
+        op = db.execute(select(User).where(User.email == OPERATOR_FOR[number])).scalar_one_or_none()
+        if op is None:
+            continue
+        db.add(DemoRefresh(replaces=f"history-{number}", created_at=now))
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            continue
+        rng = random.Random(f"railpulse-history-{number}")
+        stops = route_stops(db, number)
+        # How hard crews can push on each section (1 = always the fastest time); fixed per section.
+        effort = {s.seq: rng.uniform(0.35, 0.8) for s in stops}
+        if number == "12722":
+            effort[7] = 0.9          # Chandrapur -> Ballarshah: scheduled 33, really ~13-15
+        for day in range(HISTORY_DAYS, 0, -1):
+            start = now - timedelta(days=day, minutes=rng.randint(0, 30))
+            run = TrainRun(train_number=number, run_date=start.astimezone(IST).date(), scheduled_start=start,
+                           operator_id=op.id, status="ARCHIVED", created_at=start - timedelta(hours=6))
+            db.add(run)
+            db.flush()
+            late = 0 if day % 4 == 0 else rng.randint(40, 150)   # most of these journeys ran late
+            for seq, kind, at in _simulate(rng, plan_for(run, stops), late, effort):
+                db.add(RunEvent(run_id=run.id, stop_seq=seq, event_type=ACTUAL, kind=kind, value_time=at,
+                                created_by=op.id, created_at=at + timedelta(minutes=1)))
+        db.commit()
 
 
 def _new_run(db: Session, number: str, start: datetime) -> TrainRun:
@@ -110,6 +180,7 @@ def create_demo_runs(db: Session, now: datetime | None = None) -> list[int]:
     for run in db.execute(select(TrainRun).where(TrainRun.status != "ARCHIVED")).scalars():
         run.status = "ARCHIVED"
     db.commit()
+    seed_history(db, now)          # databases created before history existed get it here
 
     ops = {n: db.execute(select(User).where(User.email == e)).scalar_one() for n, e in OPERATOR_FOR.items()}
 

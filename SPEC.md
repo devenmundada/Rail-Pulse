@@ -21,9 +21,10 @@ Passengers can't tell when a delayed train will reach their station. A delay at 
 **Passenger** (read-only, **no account needed**; login/sign-up optional): search trains/stations → **Train view** (asks "Where are you getting off?" first, remembered per train; big "your station: expected HH:MM, X min late, source"; **route timeline** (arrival | track | station | departure; scheduled above, expected/actual below coloured by delay; track filled to the train; train drawn at its station or between two; spare minutes per section from `run_slack_min`; day separators; opens scrolled to the train; also a Route tab in the operator console); last crew update + reason; Updates tab = trail; tap a station → **"How the plan changed"**: plan-vs-actual chart + timeline, ending with a live, unsaved point when only the clock moved the time) → **Station board** (all trains at a station; opening a train pre-selects that station).
 
 ## 4. The cascade rule (implemented in `backend/app/engine/cascade.py`)
-Per stop: scheduled arr/dep (minutes after origin departure), **fastest run** from previous stop, **shortest halt**, commercial flag.
+Per stop: scheduled arr/dep (minutes after origin departure), **fastest run** from previous stop, **shortest halt**, commercial flag, and (learned) **typical run** and **typical halt**.
 ```
-section slack = scheduled run − fastest run        halt slack = scheduled halt − shortest halt
+section slack = scheduled run − typical run        halt slack = scheduled halt − typical halt
+                (typical = fastest when there is no history; never below fastest)
 running:  late  → lateness = max(0, lateness − section slack)     early → stays early
 station:  late  → lateness = max(0, lateness − halt slack)
           early → commercial stop: leave at scheduled time;  technical stop: may leave early
@@ -33,6 +34,11 @@ clock:    a time that hasn't happened can't be in the past → pushed to now (fl
 override: kept while feasible (≥ earliest possible and ≥ now); if upstream makes it impossible →
           needs_review=True, the system value is used, the override stays visible
 confirm:  CONFIRM = "the calculated time is right" → withdraws an earlier override for that time
+likely:   the stored and shown forecast uses typical figures; best case = same pass with fastest figures,
+          returned as `best` / `best_delay_min` only where earlier than the likely time
+learning: (engine/learn.py, pure) typical = median of the latest 30 runs of that section (or halt) by
+          earlier journeys of the same train that were ≥ 5 min late there; needs ≥ 3 runs, else none.
+          Crew estimates and needs-review are still checked against the FASTEST figure.
 ```
 One forward pass from origin to terminus settles everything (no cross-train dependencies).
 
@@ -60,12 +66,16 @@ One forward pass from origin to terminus settles everything (no cross-train depe
 | 19 | Just departed, next arrival not yet checked | `next_check` offered once while that arrival is still ahead (not once overdue); CONFIRM or OVERRIDE clears it | API + read models |
 | 20 | Expected time moved only by the clock (no report) | history ends with a live, unsaved point equal to the current view | read models |
 | 21 | Guest (no account) | can read everything; any write → 401 | API |
+| 22 | Late train, section with history | likely time wins back only what late trains really won back; best case shown beside it | engine + read models |
+| 23 | Too little history (< 3 late runs) or none | typical = fastest, likely = best case | engine (learn) |
+| 24 | On-time past runs | ignored for learning (no reason to hurry) | engine (learn) |
+| 25 | Learned typical faster than "fastest" | clamped to fastest | engine (learn) |
 | — | History tables tampered (UPDATE/DELETE) | DB trigger rejects | API |
 
-**Worked example (must stay true; `test_worked_example_night`):** Dakshin timetable (SPEC numbers in the test): Nagpur expected **09:00 → 09:00 → 09:00 → 09:11 → 09:23 → 09:33 → 09:30 → actual 09:25**, Ballarshah stays **12:00** throughout (Chandrapur–Ballarshah slack), Itarsi→Nagpur actual 270 min < fastest 275 → `faster_than_model`.
+**Worked example (must stay true; `test_worked_example_night`, timetable without history, so likely = best case):** Dakshin timetable (SPEC numbers in the test): Nagpur expected **09:00 → 09:00 → 09:00 → 09:11 → 09:23 → 09:33 → 09:30 → actual 09:25**, Ballarshah stays **12:00** throughout (Chandrapur–Ballarshah slack), Itarsi→Nagpur actual 270 min < fastest 275 → `faster_than_model`.
 
 ## 6. Data model (`backend/app/models.py`)
-`users` (role PASSENGER|OPERATOR|ADMIN, bcrypt hash) · `stations` · `trains` · `route_stops` (offsets, min run, min halt, commercial) · `train_runs` (train + date + scheduled_start + assigned operator + status) · **`run_events` APPEND-ONLY** (ACTUAL | OVERRIDE | CONFIRM, kind arr|dep, value_time, reason, supersedes_event_id, client_event_id unique, created_by, created_at) · **`eta_revisions` APPEND-ONLY** (stop, kind, eta, source, needs_review, caused_by_event_id). Append-only is enforced by **triggers** (`app/db.py: install_append_only_guards`) on Postgres and SQLite. **Never add code that updates or deletes these tables.** Demo reset archives runs (status) and creates new ones; after `DEMO_AUTO_RESET_MINUTES` without activity this happens automatically, and `demo_refreshes` (unique `replaces` key) ensures only one request does it.
+`users` (role PASSENGER|OPERATOR|ADMIN, bcrypt hash) · `stations` · `trains` · `route_stops` (offsets, min run, min halt, commercial) · `train_runs` (train + date + scheduled_start + assigned operator + status) · **`run_events` APPEND-ONLY** (ACTUAL | OVERRIDE | CONFIRM, kind arr|dep, value_time, reason, supersedes_event_id, client_event_id unique, created_by, created_at) · **`eta_revisions` APPEND-ONLY** (stop, kind, eta, source, needs_review, caused_by_event_id). Typical section/halt times are not stored: they are learned at read time from earlier runs' ACTUAL events (`services.learned_for`). Simulated history (archived runs) is seeded once per train, guarded by a `demo_refreshes` row `history-<number>`. Append-only is enforced by **triggers** (`app/db.py: install_append_only_guards`) on Postgres and SQLite. **Never add code that updates or deletes these tables.** Demo reset archives runs (status) and creates new ones; after `DEMO_AUTO_RESET_MINUTES` without activity this happens automatically, and `demo_refreshes` (unique `replaces` key) ensures only one request does it.
 
 ## 7. Architecture
 ```

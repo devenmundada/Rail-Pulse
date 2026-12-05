@@ -1,7 +1,7 @@
 // Passenger: live view of one train. Read-only, no account needed.
 import { useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { History, ListOrdered, MapPin, Route } from "lucide-react";
+import { History, ListOrdered, MapPin, Route, Sparkles } from "lucide-react";
 import { useAuth } from "../auth";
 import { usePoll } from "../lib";
 import { HINDI } from "../stations";
@@ -122,6 +122,16 @@ function MyStation({ stop: mine, stops, onChange, onHistory }) {
           <span>Timetable <Time iso={mine.sched_arr || mine.sched_dep} className="font-semibold text-ink" /></span>
           <SourceBadge point={point} />
         </div>
+        {point.best && (
+          <div className="mt-4 flex items-start gap-3 rounded-xl bg-go-soft/60 px-3.5 py-3 text-sm text-slate-700">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-go" aria-hidden />
+            <span>
+              <b className="text-ink">Could be as early as <Time iso={point.best} className="text-go" /></b>
+              {point.best_delay_min > 0 ? ` (${point.best_delay_min} min late)` : " (on time)"} if the train wins back every
+              spare minute. The time above is the likely one, from how late trains really ran on this route before.
+            </span>
+          </div>
+        )}
         <button onClick={onHistory}
           className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-rail transition hover:border-rail hover:bg-rail-soft">
           <History className="h-4 w-4" aria-hidden />How has this time changed, and why?

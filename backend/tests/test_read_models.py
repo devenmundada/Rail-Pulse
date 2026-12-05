@@ -57,3 +57,32 @@ def test_no_next_station_check_once_the_arrival_is_overdue(db):
     assert run_view(db, run, utcnow())["next_check"] is None
     early = run_view(db, run, aware(run.scheduled_start) + timedelta(minutes=30))   # Agra still ahead
     assert early["next_check"]["name"] == "Agra Cantt"
+
+
+def test_history_is_seeded_once_and_feeds_the_forecast(db):
+    from app.models import RunEvent
+    from app.seed import HISTORY_DAYS, seed_history
+    from app.services import learned_for, route_stops
+
+    count = db.query(RunEvent).count()
+    seed_history(db)                                     # second call: nothing new
+    assert db.query(RunEvent).count() == count
+    run = dakshin(db)
+    learned = learned_for(db, run, route_stops(db, "12722"))
+    assert all(k.run.samples <= HISTORY_DAYS for k in learned.values())
+    assert learned[2].run.typical_min is not None       # Delhi -> Agra learned from late journeys
+
+
+def test_late_train_likely_time_is_later_than_best_case(db):
+    from app.models import ACTUAL
+    from app.services import apply_event
+
+    run = dakshin(db)
+    op = db.get(User, run.operator_id)
+    start = aware(run.scheduled_start)
+    at = start + timedelta(minutes=200)                  # Agra 50 minutes late
+    apply_event(db, run, op, ACTUAL, "arr", 2, at, None, now=at)
+    stops = {s["code"]: s for s in run_view(db, run, at)["stops"]}
+    ngp = stops["NGP"]["arr"]
+    assert ngp["best_delay_min"] == 0 and ngp["delay_min"] > 0          # best case on time, likely late
+    assert stops["BPQ"]["arr"]["delay_min"] == 0                         # Chandrapur-Ballarshah absorbs it

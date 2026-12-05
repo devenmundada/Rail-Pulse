@@ -186,3 +186,19 @@ def test_builtin_telemetry_stays_off_even_if_the_host_configures_opentelemetry(m
 
     monkeypatch.setattr(native, "_unconfigured", lambda provider: False)   # "a provider is configured"
     assert app._native_telemetry.enabled() is False
+
+
+def test_run_view_shows_learned_section_times_and_best_case(client):
+    h = login(client, "op.dakshin@railpulse.demo")
+    run_id = dakshin_id(client, h)
+    view = client.get(f"/api/runs/{run_id}", headers=h).json()
+    bpq = next(s for s in view["stops"] if s["code"] == "BPQ")["section"]
+    # Chandrapur -> Ballarshah: scheduled 33, fastest 13, and past late journeys took ~15
+    assert bpq["scheduled_min"] == 33 and bpq["fastest_min"] == 13
+    assert bpq["samples"] >= 3 and 13 <= bpq["typical_min"] < 20
+    # Best case is only given where it is earlier than the likely time
+    for s in view["stops"]:
+        for side in ("arr", "dep"):
+            p = s[side]
+            if p["best"]:
+                assert p["best"] < p["value"] and p["best_delay_min"] < p["delay_min"]
