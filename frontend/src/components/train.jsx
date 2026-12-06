@@ -28,7 +28,7 @@ export function TrainHeader({ v, reason, compact = false, children }) {
           <div className="flex items-center gap-2 font-semibold"><TrainFront className="h-4 w-4 shrink-0 text-board" aria-hidden />{v.position}</div>
           <div className="flex items-center gap-2 text-white/75">
             <Clock className="h-4 w-4 shrink-0" aria-hidden />
-            {v.last_update ? <span>Crew update {ago(v.last_update.at)} · {v.last_update.by.split(" (")[0]}</span> : "No crew updates yet · showing the timetable"}
+            {v.last_update ? <span>Crew update {ago(v.last_update.at, v.now)} · {v.last_update.by.split(" (")[0]}</span> : "No crew updates yet · showing the timetable"}
           </div>
           {reason && (
             <div className="flex items-start gap-2 text-white/75 sm:col-span-2">

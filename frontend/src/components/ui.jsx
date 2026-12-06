@@ -1,10 +1,11 @@
 // Shared building blocks. One visual language everywhere:
 // - navy = RailPulse / Indian Railways, yellow nameboards = stations (Hindi + English, like the real boards),
 // - signal lamps for lateness: green on time, yellow up to 15 min late, red beyond, blue early.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
-  CalendarClock, Calculator, ChevronLeft, CircleCheck, Clock, LogIn, LogOut, PencilLine, TrainFront, TriangleAlert, X,
+  CalendarClock, Calculator, ChevronLeft, CircleCheck, ClipboardList, Clock, FlaskConical, LogIn, LogOut, PencilLine,
+  RotateCcw, Sigma, TrainFront, TriangleAlert, Users, X,
 } from "lucide-react";
 import { useAuth } from "../auth";
 import { dayLabel, hhmm } from "../lib";
@@ -21,52 +22,110 @@ export function Logo({ className = "h-8 w-8" }) {
 }
 
 export function Layout({ children, wide = false }) {
-  const { user, logout, isOperator } = useAuth();
+  const { user, guest, logout, isOperator } = useAuth();
   const navigate = useNavigate();
+  const [demoOpen, setDemoOpen] = useState(false);
   const width = wide ? "max-w-6xl" : "max-w-3xl";
-  const nav = ({ isActive }) => `rounded-lg px-2.5 py-1.5 ${isActive ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"}`;
+  const nav = ({ isActive }) =>
+    `flex h-9 items-center gap-1.5 rounded-lg px-2 sm:px-2.5 ${isActive ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"}`;
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 bg-rail text-white shadow-[0_1px_0_rgb(0_0_0/0.1)]">
-        <div className={`mx-auto flex h-14 items-center justify-between gap-3 px-4 ${width}`}>
-          <Link to={isOperator ? "/operator" : "/"} className="flex items-center gap-2.5">
+        <div className={`mx-auto flex h-14 items-center justify-between gap-2 px-3 sm:px-4 ${wide ? "max-w-6xl" : "max-w-5xl"}`}>
+          <Link to={isOperator ? "/operator" : "/"} className="flex shrink-0 items-center gap-2">
             <Logo />
-            <span className="leading-none">
+            <span className="hidden leading-none min-[420px]:block">
               <span className="block text-[17px] font-bold tracking-tight">RailPulse</span>
-              <span className="hidden text-[11px] font-medium text-white/65 sm:block">Live times from the train crew</span>
+              <span className="hidden text-[11px] font-medium text-white/65 md:block">Live times from the train crew</span>
             </span>
           </Link>
-          {user ? (
-            <nav className="flex items-center gap-1 text-sm font-medium">
-              {isOperator && (
-                <>
-                  <NavLink to="/operator" className={nav} end>My trains</NavLink>
-                  <NavLink to="/" className={(a) => `${nav(a)} hidden sm:block`} end>Passenger view</NavLink>
-                </>
-              )}
-              <span className="ml-1 hidden max-w-52 truncate text-white/70 lg:block" title={user.name}>{user.name.split(" (")[0]}</span>
-              <span className="rounded-md bg-board px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-black">{user.role}</span>
-              <button onClick={() => { logout(); navigate("/login"); }} aria-label="Log out"
-                className="flex h-9 items-center gap-1 rounded-lg px-2 text-white/85 hover:bg-white/10 hover:text-white">
-                <LogOut className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">Log out</span>
+          <nav className="flex min-w-0 items-center gap-0.5 text-sm font-medium">
+            {isOperator && <NavLink to="/operator" className={nav} end title="My trains"><ClipboardList className="h-4 w-4" aria-hidden /><span className="hidden md:inline">My trains</span></NavLink>}
+            <NavLink to="/" className={nav} end title="Passenger view"><TrainFront className="h-4 w-4" aria-hidden /><span className="hidden md:inline">{isOperator ? "Passenger view" : "Trains"}</span></NavLink>
+            <NavLink to="/lab" className={nav} title="Test lab"><FlaskConical className="h-4 w-4" aria-hidden /><span className="hidden md:inline">Test lab</span></NavLink>
+            <NavLink to="/how" className={nav} title="How it works"><Sigma className="h-4 w-4" aria-hidden /><span className="hidden md:inline">How it works</span></NavLink>
+            <button onClick={() => setDemoOpen(true)} title="Your private demo"
+              className="ml-1 flex h-9 items-center gap-1 rounded-lg bg-white/10 px-2 text-xs font-semibold text-white hover:bg-white/20">
+              <Users className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">Demo</span>
+            </button>
+            {user ? (
+              <>
+                <span className="ml-1 hidden rounded-md bg-board px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-black sm:inline" title={user.name}>{user.role}</span>
+                <button onClick={() => { logout(); navigate("/login"); }} aria-label="Log out" title="Log out"
+                  className="flex h-9 items-center gap-1 rounded-lg px-2 text-white/85 hover:bg-white/10 hover:text-white">
+                  <LogOut className="h-4 w-4" aria-hidden /><span className="hidden lg:inline">Log out</span>
+                </button>
+              </>
+            ) : (
+              <button onClick={() => { logout(); navigate("/login"); }}
+                className="ml-1 flex h-9 items-center gap-1.5 rounded-lg bg-white px-2.5 text-sm font-semibold text-rail hover:bg-rail-soft">
+                <LogIn className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">{guest ? "Log in" : "Crew log in"}</span>
               </button>
-            </nav>
-          ) : (
-            <Link to="/login" className="flex h-9 items-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-rail hover:bg-rail-soft">
-              <LogIn className="h-4 w-4" aria-hidden /> Crew log in
-            </Link>
-          )}
+            )}
+          </nav>
         </div>
         <div className="h-1 bg-board" />
       </header>
       <main className={`mx-auto w-full flex-1 px-4 py-5 sm:py-7 ${width}`}>{children}</main>
       <footer className="border-t border-slate-200 bg-white/60">
         <div className={`mx-auto flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-slate-500 ${width}`}>
-          <span>All times are Indian Standard Time · updates appear within 5 seconds</span>
+          <span>All times are Indian Standard Time · updates appear within 5 seconds · demo journeys run on a simulated clock</span>
           <span className="flex items-center gap-3"><Lamp tone="go" /> on time <Lamp tone="caution" /> up to 15 min late <Lamp tone="stop" /> more than 15 min late</span>
         </div>
       </footer>
+      <DemoSheet open={demoOpen} onClose={() => setDemoOpen(false)} />
     </div>
+  );
+}
+
+// Your private demo: what it is, how to open it on another device, start again, or join another.
+export function DemoSheet({ open, onClose }) {
+  const { sandbox, joinDemo, call } = useAuth();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const link = `${window.location.origin}/join/${sandbox}`;
+  async function run(fn) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      window.location.reload();
+    } catch (e) {
+      setError(e);
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet open={open} onClose={onClose} title="Your private demo">
+      <p className="text-sm text-slate-700">
+        You have your own copy of every journey. Nobody else sees your taps, and you don't see theirs, so two
+        reviewers can test at the same time.
+      </p>
+      <div className="mt-4 rounded-2xl bg-rail p-4 text-white">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">Demo code</div>
+        <div className="mt-1 font-display text-4xl font-bold tracking-[0.2em] text-board">{sandbox}</div>
+        <p className="mt-2 text-sm text-white/80">Open the same demo on another device (e.g. the passenger view on your phone):</p>
+        <div className="mt-2 flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded-lg bg-white/10 px-2 py-1.5 text-xs">{link}</code>
+          <button onClick={() => { navigator.clipboard?.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+            className="h-8 shrink-0 rounded-lg bg-white px-3 text-xs font-semibold text-rail">{copied ? "Copied" : "Copy"}</button>
+        </div>
+      </div>
+      <ErrorNote error={error} />
+      <button disabled={busy} onClick={() => run(() => call("/api/sandbox/reset", { method: "POST" }))}
+        className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl border-2 border-rail font-semibold text-rail disabled:opacity-60">
+        <RotateCcw className="h-4 w-4" aria-hidden /> Start every journey again
+      </button>
+      <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); run(() => joinDemo(code)); }}>
+        <label className="sr-only" htmlFor="join-code">Demo code</label>
+        <input id="join-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Open another demo: code"
+          className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 font-display text-lg tracking-widest uppercase outline-none focus:border-rail" maxLength={12} />
+        <button disabled={busy || code.length < 4} className="h-11 rounded-xl bg-rail px-4 font-semibold text-white disabled:opacity-50">Open</button>
+      </form>
+      <p className="mt-3 text-xs text-slate-500">Starting again archives your journeys (nothing is deleted) and starts the five demo stories fresh.</p>
+    </Sheet>
   );
 }
 
@@ -304,7 +363,14 @@ export function Skeleton({ rows = 3 }) {
   );
 }
 
-export const Spinner = Skeleton;
+export function Spinner({ className = "h-5 w-5" }) {
+  return (
+    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 // Floating message at the bottom (never moves the page under the operator's thumb).
 export function Toast({ children, action }) {

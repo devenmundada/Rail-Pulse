@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -64,14 +65,32 @@ class RouteStop(Base):
     dep_offset_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
     min_run_min: Mapped[int] = mapped_column(Integer, default=0)     # fastest run from previous stop
     min_halt_min: Mapped[int] = mapped_column(Integer, default=0)    # shortest possible halt
-    is_commercial: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_commercial: Mapped[bool] = mapped_column(Boolean, default=True)   # False = technical halt (crew change)
 
     train: Mapped[Train] = relationship(back_populates="stops")
     station: Mapped[Station] = relationship()
 
 
+class Sandbox(Base):
+    """Demo only: a private copy of the demo for one reviewer (one browser). Two reviewers testing at
+    the same time never see each other's changes. The code also opens the same demo on another device."""
+    __tablename__ = "sandboxes"
+    code: Mapped[str] = mapped_column(String(12), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# Journey clock modes
+LIVE, SIM = "LIVE", "SIM"
+
+
 class TrainRun(Base):
-    """One journey of a train on one date (12722 on 4 Dec is a different run from 12722 on 5 Dec)."""
+    """One journey of a train on one date (12722 on 4 Dec is a different run from 12722 on 5 Dec).
+
+    The journey clock: in LIVE mode "now" is the real clock (how the product runs for real). In SIM mode
+    (demo) the journey has its own clock: now = clock_anchor_sim + (real now - clock_anchor_real) x
+    clock_speed, so a 24-hour journey can be watched in minutes (speed 120: 1 real minute = 2 hours),
+    paused (speed 0) or moved forward to the next station. The engine never knows: it just gets "now"."""
     __tablename__ = "train_runs"
     id: Mapped[int] = mapped_column(primary_key=True)
     train_number: Mapped[str] = mapped_column(ForeignKey("trains.number"), index=True)
@@ -80,6 +99,15 @@ class TrainRun(Base):
     operator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="SCHEDULED")  # SCHEDULED|RUNNING|COMPLETED|ARCHIVED
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # demo / simulation (all nullable or defaulted, so older rows stay valid)
+    sandbox_code: Mapped[str | None] = mapped_column(String(12), index=True, nullable=True)
+    scenario: Mapped[str | None] = mapped_column(String(40), nullable=True)   # history | demo story | lab case id
+    clock_mode: Mapped[str] = mapped_column(String(8), default=LIVE)
+    clock_anchor_real: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clock_anchor_sim: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clock_speed: Mapped[float] = mapped_column(Float, default=1.0)
+    autopilot: Mapped[str | None] = mapped_column(Text, nullable=True)        # JSON script of crew reports
+    autopilot_next: Mapped[int] = mapped_column(Integer, default=0)          # how many have been posted
 
     train: Mapped[Train] = relationship()
     operator: Mapped[User | None] = relationship()

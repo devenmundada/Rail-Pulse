@@ -53,10 +53,10 @@ def test_demo_reset_keeps_account_names_in_sync(db):
 
 
 def test_no_next_station_check_once_the_arrival_is_overdue(db):
-    run = dakshin(db)                         # demo: left Delhi on time, Agra was due 5 minutes ago
-    assert run_view(db, run, utcnow())["next_check"] is None
-    early = run_view(db, run, aware(run.scheduled_start) + timedelta(minutes=30))   # Agra still ahead
-    assert early["next_check"]["name"] == "Agra Cantt"
+    run = dakshin(db)                         # demo: left Delhi on time, Agra due in 10 minutes
+    assert run_view(db, run, utcnow())["next_check"]["name"] == "Agra Cantt"       # Agra still ahead
+    later = run_view(db, run, utcnow() + timedelta(minutes=30))                      # Agra now overdue
+    assert later["next_check"] is None
 
 
 def test_history_is_seeded_once_and_feeds_the_forecast(db):

@@ -1,13 +1,14 @@
 // Passenger: live view of one train. Read-only, no account needed.
 import { useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { History, ListOrdered, MapPin, Route, Sparkles } from "lucide-react";
+import { Download, History, ListOrdered, MapPin, Route, Sparkles } from "lucide-react";
 import { useAuth } from "../auth";
 import { usePoll } from "../lib";
 import { HINDI } from "../stations";
 import { StopHistorySheet, Trail } from "../components/history";
 import { RouteTimeline } from "../components/route";
 import { TrainHeader } from "../components/train";
+import { JourneyClock } from "../components/clock";
 import {
   ArchivedNote, BackLink, Card, DelayChip, ErrorNote, Eyebrow, Layout, Nameboard, Skeleton, SourceBadge, Tabs, Time,
   TONE_TEXT, tone,
@@ -46,7 +47,9 @@ export default function TrainView() {
   return (
     <Layout wide>
       <div className="mb-3"><BackLink to="/">All trains</BackLink></div>
-      <TrainHeader v={v} reason={latestReason?.reason} />
+      <TrainHeader v={v} reason={latestReason?.reason}>
+        <JourneyClock v={v} onView={run.setData} />
+      </TrainHeader>
       {v.status === "ARCHIVED" && <div className="mt-4"><ArchivedNote to="/" label="See today's trains" /></div>}
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -63,7 +66,14 @@ export default function TrainView() {
               <RouteTimeline run={v} mineSeq={mine?.seq} onPick={setHistoryStop} />
             </Card>
           ) : (
-            <Card><Trail items={trail.data} /></Card>
+            <Card>
+              <Trail items={trail.data} now={v.now} />
+              <a href={`/api/runs/${id}/export`} download={`railpulse-${v.train.number}-run-${id}.json`}
+                className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-rail hover:border-rail">
+                <Download className="h-4 w-4" aria-hidden /> Download this journey's data (JSON)
+              </a>
+              <p className="mt-1 text-xs text-slate-500">Timetable with learned figures, every report and every change of an expected time: the raw material for learning.</p>
+            </Card>
           )}
         </section>
       </div>

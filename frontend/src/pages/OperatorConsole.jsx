@@ -4,11 +4,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
-  ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, ChevronRight, Flag, History, ListChecks, ListOrdered, Pencil,
-  RotateCcw, Route, TriangleAlert,
+  ArrowDownToLine, ArrowUpFromLine, Bot, Check, ChevronDown, ChevronRight, ExternalLink, Flag, History, ListChecks,
+  ListOrdered, Pencil, RotateCcw, Route, TriangleAlert,
 } from "lucide-react";
 import { useAuth } from "../auth";
-import { addMinutes, dayLabel, fromIstInput, hhmm, newId, toIstInput, usePoll } from "../lib";
+import { Link } from "react-router-dom";
+import { addMinutes, dayLabel, fromIstInput, hhmm, newId, toIstInput, useJourneyNow, usePoll } from "../lib";
+import { JourneyClock } from "../components/clock";
 import { StopHistorySheet, Trail } from "../components/history";
 import { RouteTimeline } from "../components/route";
 import { TrainHeader } from "../components/train";
@@ -60,6 +62,8 @@ export default function OperatorConsole() {
 
   const v = run.data;
   const action = useMemo(() => (v ? nextAction(v.stops) : null), [v]);
+  const journeyNow = useJourneyNow(v?.clock);
+  const sim = v?.clock?.mode === "SIM";
 
   const send = useCallback(async (body, doneText) => {
     setBusy(true);
@@ -90,9 +94,19 @@ export default function OperatorConsole() {
       `${label(p.kind, p.stop.name)} at ${hhmm(p.at)}`);
   }, [send]);
 
-  function tapBigButton() {
+  // When did it happen? On the real clock: now. On a simulated journey clock: now, or the expected time if
+  // the clock hasn't reached it yet (the journey clock then moves forward to it), or a chosen time.
+  function tapTime(offsetFromSched) {
+    if (!sim) return new Date().toISOString();
+    const sched = action.kind === "arr" ? action.stop.sched_arr : action.stop.sched_dep;
+    if (offsetFromSched !== undefined) return addMinutes(sched, offsetFromSched);
+    const expected = action.stop[action.kind].value;
+    return new Date(Math.max(new Date(journeyNow).getTime(), new Date(expected).getTime())).toISOString();
+  }
+
+  function tapBigButton(offsetFromSched) {
     if (pendingRef.current || !action) return;
-    const p = { ...action, at: new Date().toISOString(), clientId: newId(), deadline: Date.now() + UNDO_SECONDS * 1000 };
+    const p = { ...action, at: tapTime(offsetFromSched), clientId: newId(), deadline: Date.now() + UNDO_SECONDS * 1000 };
     p.timer = setInterval(() => {
       const left = Math.ceil((p.deadline - Date.now()) / 1000);
       if (left <= 0) commitPending();
@@ -130,7 +144,22 @@ export default function OperatorConsole() {
   return (
     <Layout wide>
       <div className="mb-3"><BackLink to="/operator">My trains</BackLink></div>
-      <TrainHeader v={v} compact />
+      <TrainHeader v={v} compact>
+        <JourneyClock v={v} onView={run.setData} operatorPath />
+      </TrainHeader>
+      {v.autopilot && !v.autopilot.done && !archived && (
+        <Card className="mt-3 flex flex-wrap items-center justify-between gap-3 border-rail/20 bg-rail-soft">
+          <span className="flex items-start gap-2 text-sm text-slate-700">
+            <Bot className="mt-0.5 h-5 w-5 shrink-0 text-rail" aria-hidden />
+            <span>A <b>simulated crew</b> is reporting this journey by itself. Watch it, or take over and report it yourself.</span>
+          </span>
+          <button disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { run.setData(await call(`/api/operator/runs/${id}/takeover`, { method: "POST" })); setToast("You are now reporting this journey"); }
+            catch (e) { setError(e); } finally { setBusy(false); }
+          }} className="h-10 rounded-xl bg-rail px-4 text-sm font-semibold text-white disabled:opacity-60">Take over</button>
+        </Card>
+      )}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {/* Left: what the operator does next (stays in view on desktop) */}
         <section className="lg:sticky lg:top-24 lg:self-start">
@@ -185,7 +214,7 @@ export default function OperatorConsole() {
           {/* The one big button */}
           {archived ? <ArchivedNote to="/operator" label="Open today's run" /> : action ? (
             <div className="mt-3">
-              <button disabled={busy || !!pending} onClick={tapBigButton}
+              <button disabled={busy || !!pending} onClick={() => tapBigButton()}
                 className="relative w-full overflow-hidden rounded-3xl bg-rail px-5 pb-5 pt-4 text-left text-white shadow-lift transition hover:bg-rail-deep active:scale-[0.99] disabled:cursor-default">
                 <span className="absolute inset-y-0 left-0 w-2 bg-board" aria-hidden />
                 <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.14em] text-white/70">
@@ -199,7 +228,9 @@ export default function OperatorConsole() {
                   <span className="font-display text-3xl font-bold uppercase leading-none tracking-tight sm:text-4xl">{label(action.kind, action.stop.name)}</span>
                 </div>
                 <div className="mt-3 text-sm text-white/80">
-                  Records the time now · expected <span className="time text-base font-semibold text-white">{hhmm(action.stop[action.kind].value)}</span>
+                  {sim
+                    ? <>Records <span className="time text-base font-semibold text-white">{hhmm(tapTime())}</span> on the journey clock (the expected time, or now if later)</>
+                    : <>Records the time now · expected <span className="time text-base font-semibold text-white">{hhmm(action.stop[action.kind].value)}</span></>}
                 </div>
                 {pending && (
                   <span className="absolute inset-x-0 bottom-0 h-1.5 bg-white/15" aria-hidden>
@@ -207,8 +238,30 @@ export default function OperatorConsole() {
                   </span>
                 )}
               </button>
-              <button onClick={() => setSheet({ stop: action.stop, kind: action.kind, mode: "actual" })}
-                className="mt-2 h-10 px-1 text-sm font-semibold text-rail underline decoration-rail/30 underline-offset-4 hover:decoration-rail">It happened at a different time…</button>
+              {sim && !pending && (
+                <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3">
+                  <div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                    Or say how it went (vs the timetable {hhmm(action.kind === "arr" ? action.stop.sched_arr : action.stop.sched_dep)})
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+                    {(action.kind === "arr" ? [[-5, "5 early"], [0, "On time"], [10, "+10 late"], [30, "+30 late"], [60, "+60 late"]]
+                      : [[0, "On time"], [5, "+5 late"], [15, "+15 late"], [30, "+30 late"], [60, "+60 late"]]).map(([m, t]) => (
+                      <button key={m} disabled={busy} onClick={() => tapBigButton(m)}
+                        className={`h-10 rounded-xl text-sm font-semibold transition disabled:opacity-50 ${m < 0 ? "bg-early-soft text-early" : m === 0 ? "bg-go-soft text-go" : m <= 15 ? "bg-caution-soft text-[#8a5a00]" : "bg-stop-soft text-stop"}`}>
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">Demo: the journey clock moves to that moment and the tap is recorded there, so you can drive a whole journey in a minute and watch every station ahead react.</p>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button onClick={() => setSheet({ stop: action.stop, kind: action.kind, mode: "actual" })}
+                  className="mt-2 h-10 px-1 text-sm font-semibold text-rail underline decoration-rail/30 underline-offset-4 hover:decoration-rail">It happened at a different time…</button>
+                <Link to={`/train/${v.id}`} target="_blank" className="mt-2 inline-flex h-10 items-center gap-1 px-1 text-sm font-semibold text-slate-600 hover:text-rail">
+                  Passenger view <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </div>
             </div>
           ) : (
             <Card className="mt-3 flex items-center gap-2 border-go/30 bg-go-soft font-semibold text-go">
@@ -222,7 +275,7 @@ export default function OperatorConsole() {
           <Tabs className="mb-3" value={tab} onChange={setTab}
             tabs={[["stations", "Stations", ListChecks], ["route", "Route", Route], ["trail", "Changes", ListOrdered]]} />
 
-          {tab === "trail" ? <Card><Trail items={trail.data} /></Card> : tab === "route" ? (
+          {tab === "trail" ? <Card><Trail items={trail.data} now={v.now} /></Card> : tab === "route" ? (
             <Card className="overflow-hidden p-0"><RouteTimeline run={v} onPick={setHistoryStop} /></Card>
           ) : (
             <>
@@ -275,7 +328,7 @@ export default function OperatorConsole() {
       ) : toast && <Toast>{toast}</Toast>}
 
       {sheet && (
-        <EditSheet runId={id} sheet={sheet} stops={v.stops} onClose={() => setSheet(null)}
+        <EditSheet runId={id} sheet={sheet} stops={v.stops} onClose={() => setSheet(null)} journeyNow={journeyNow}
           onSaved={(res, text) => {
             if (res.run) run.setData(res.run);
             trail.reload();
@@ -400,11 +453,12 @@ function TimeActionSheet({ pick, busy, onClose, onConfirm, onChange, onHistory }
   );
 }
 
-function EditSheet({ runId, sheet, stops, onClose, onSaved }) {
+function EditSheet({ runId, sheet, stops, onClose, onSaved, journeyNow }) {
   const { call } = useAuth();
   const { stop, mode } = sheet;
   const [kind, setKind] = useState(sheet.kind);
-  const start = mode === "estimate" ? stop[kind].value : mode === "correct" ? stop[kind].value : new Date().toISOString();
+  // "It happened at a different time": start from now on the journey's clock (the real clock when live).
+  const start = mode === "estimate" || mode === "correct" ? stop[kind].value : journeyNow || new Date().toISOString();
   const [value, setValue] = useState(toIstInput(start));
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState(null);

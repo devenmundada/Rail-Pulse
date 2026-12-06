@@ -2,18 +2,21 @@
 record them (append-only), and write the resulting ETA revisions."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from .config import settings
 from .db import aware, utcnow
+from .clock import clock_view, journey_now, set_clock
 from .engine import (Source, StopFacts, StopLearned, StopPlan, StopPrediction, best_case, diff, earliest_possible,
-                     learn, recompute, with_learned)
-from .models import ACTUAL, CONFIRM, OVERRIDE, EtaRevision, RouteStop, RunEvent, TrainRun, User
+                     explain, learn, recompute, with_learned)
+from .models import ACTUAL, CONFIRM, LIVE, OVERRIDE, SIM, EtaRevision, RouteStop, RunEvent, TrainRun, User
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -59,22 +62,37 @@ def run_events(db: Session, run_id: int) -> list[RunEvent]:
 HISTORY_ROWS = 3000   # newest ACTUAL records read per train for learning (keeps the query bounded)
 
 
-def learned_for(db: Session, run: TrainRun, stops: list[RouteStop]) -> dict[int, StopLearned]:
-    """Typical section and halt times for this train, learned from its earlier journeys' actual times."""
-    rows = db.execute(
-        select(RunEvent.run_id, RunEvent.stop_seq, RunEvent.kind, RunEvent.event_type, RunEvent.value_time)
-        .join(TrainRun, TrainRun.id == RunEvent.run_id)
-        .where(TrainRun.train_number == run.train_number, TrainRun.id != run.id,
-               TrainRun.scheduled_start < run.scheduled_start, RunEvent.event_type == ACTUAL)
-        .order_by(RunEvent.id.desc()).limit(HISTORY_ROWS)).all()
+def history_filter():
+    """Journeys the engine learns from: the stored history, and real journeys reported on the live clock.
+    Demo and test-lab journeys (simulated clocks, deliberately odd cases) never teach the model."""
+    return or_(TrainRun.scenario == "history",
+               (TrainRun.clock_mode == LIVE) & TrainRun.sandbox_code.is_(None) & TrainRun.scenario.is_(None))
+
+
+def past_journeys(db: Session, train_number: str, stops: list[RouteStop], before: datetime | None = None,
+                  exclude: int | None = None) -> list[tuple[list[StopPlan], dict[int, StopFacts]]]:
+    """Earlier journeys of a train as (plan, facts), newest first."""
+    q = (select(RunEvent.run_id, RunEvent.stop_seq, RunEvent.kind, RunEvent.event_type, RunEvent.value_time)
+         .join(TrainRun, TrainRun.id == RunEvent.run_id)
+         .where(TrainRun.train_number == train_number, history_filter(), RunEvent.event_type == ACTUAL))
+    if before is not None:
+        q = q.where(TrainRun.scheduled_start < before)
+    if exclude is not None:
+        q = q.where(TrainRun.id != exclude)
+    rows = db.execute(q.order_by(RunEvent.id.desc()).limit(HISTORY_ROWS)).all()
     if not rows:
-        return {}
+        return []
     by_run: dict[int, list[dict]] = {}
     for r in reversed(rows):                                  # oldest first, so corrections win
         by_run.setdefault(r.run_id, []).append(dict(r._mapping))
     past = db.execute(select(TrainRun).where(TrainRun.id.in_(by_run))
                       .order_by(TrainRun.scheduled_start.desc())).scalars()
-    return learn([(plan_for(p, stops), facts_from(by_run[p.id])) for p in past])
+    return [(plan_for(p, stops), facts_from(by_run[p.id])) for p in past]
+
+
+def learned_for(db: Session, run: TrainRun, stops: list[RouteStop]) -> dict[int, StopLearned]:
+    """Typical section and halt times for this train, learned from its earlier journeys' actual times."""
+    return learn(past_journeys(db, run.train_number, stops, before=run.scheduled_start, exclude=run.id))
 
 
 def facts_from(events: list[RunEvent | dict]) -> dict[int, StopFacts]:
@@ -209,11 +227,18 @@ def validate_event(plan: list[StopPlan], names: dict[int, str], facts: dict[int,
 
 # ───────────────────────────── recording ─────────────────────────────
 
-def compute(db: Session, run: TrainRun, now: datetime, extra: dict | None = None):
+def run_now(run: TrainRun, real_now: datetime | None = None) -> datetime:
+    """The journey's "now": the real clock, or the journey's simulated clock in the demo."""
+    return journey_now(run, aware(real_now) or utcnow())
+
+
+def compute(db: Session, run: TrainRun, now: datetime | None = None, extra: dict | None = None,
+            learned: dict[int, StopLearned] | None = None):
     """Expected times for one run. The plan carries the typical figures learned from earlier
     journeys, so `preds` is the LIKELY forecast (see engine/learn.py)."""
+    now = aware(now) or run_now(run)
     stops = route_stops(db, run.train_number)
-    learned = learned_for(db, run, stops)
+    learned = learned_for(db, run, stops) if learned is None else learned
     plan = with_learned(plan_for(run, stops), learned)
     events = run_events(db, run.id)
     facts = facts_from(events + ([extra] if extra else []))
@@ -224,10 +249,21 @@ def compute(db: Session, run: TrainRun, now: datetime, extra: dict | None = None
 
 def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, seq: int,
                 value: datetime | None, reason: str | None, client_event_id: str | None = None,
-                now: datetime | None = None, preview: bool = False) -> dict:
-    """Validate, then either preview the impact or record the event and its ETA revisions."""
-    now = (aware(now) or utcnow()).astimezone(timezone.utc)
+                now: datetime | None = None, preview: bool = False,
+                learned: dict[int, StopLearned] | None = None) -> dict:
+    """Validate, then either preview the impact or record the event and its ETA revisions.
+
+    `now` is the journey's time (default: its clock). On a simulated clock, an actual time later than
+    the journey's now means "it happened then": the journey clock moves forward to it (demo only;
+    on the live clock a future actual is refused)."""
+    real_now = utcnow()
+    now = (aware(now) or run_now(run, real_now)).astimezone(timezone.utc)
     value = aware(value).astimezone(timezone.utc) if value else None
+    moved_clock = False
+    seen_at = now            # what the crew saw before this tap: the impact is measured from that view
+    if run.clock_mode == SIM and etype == ACTUAL and value is not None and value > now:
+        now = value
+        moved_clock = True
 
     if run.status == "ARCHIVED":
         raise HTTPException(409, "This journey was archived when the demo restarted. "
@@ -238,7 +274,7 @@ def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, s
         if dup is not None:
             return {"duplicate": True, "event_id": dup.id, "changes": []}
 
-    stops, plan, events, facts, before, _learned = compute(db, run, now)
+    stops, plan, events, facts, before, _learned = compute(db, run, seen_at, learned=learned)
     names = {s.seq: s.station.name for s in stops}
     stored = validate_event(plan, names, facts, {p.seq: p for p in before}, now,
                             etype, kind, seq, value, reason)
@@ -259,6 +295,8 @@ def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, s
     }
     if preview:
         return {"preview": True, **result}
+    if moved_clock:
+        set_clock(run, real_now, to=now)
 
     event = RunEvent(run_id=run.id, stop_seq=seq, event_type=etype, kind=kind, value_time=stored,
                      reason=(reason or "").strip() or None, client_event_id=client_event_id,
@@ -282,8 +320,10 @@ def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, s
 
 def _tp(tp, sched: datetime | None, best=None) -> dict:
     # Best case: only shown where it is earlier than the likely time (nothing to add otherwise).
-    show_best = best is not None and best.value is not None and tp.value is not None and best.value < tp.value \
-        and tp.source not in (Source.ACTUAL, Source.OPERATOR)
+    # Compared in whole minutes, as shown: a best case only seconds earlier is not a different time.
+    show_best = (best is not None and best.value is not None and tp.value is not None and sched is not None
+                 and tp.source not in (Source.ACTUAL, Source.OPERATOR)
+                 and round((best.value - sched).total_seconds() / 60) < round((tp.value - sched).total_seconds() / 60))
     return {
         "best": best.value.isoformat() if show_best else None,
         "best_delay_min": round((best.value - sched).total_seconds() / 60) if (show_best and sched) else None,
@@ -297,9 +337,20 @@ def _tp(tp, sched: datetime | None, best=None) -> dict:
     }
 
 
-def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
-    now = aware(now) or utcnow()
+def autopilot_view(run: TrainRun) -> dict | None:
+    if not run.autopilot:
+        return None
+    script = json.loads(run.autopilot)
+    nxt = script[run.autopilot_next] if run.autopilot_next < len(script) else None
+    return {"total": len(script), "posted": min(run.autopilot_next, len(script)),
+            "next_at": nxt["t"] if nxt else None, "done": nxt is None}
+
+
+def run_view(db: Session, run: TrainRun, now: datetime | None = None, real_now: datetime | None = None) -> dict:
+    real_now = aware(real_now) or utcnow()
+    now = aware(now) or run_now(run, real_now)
     stops, plan, events, facts, preds, learned = compute(db, run, now)
+    why = explain(plan, preds, {s.seq: s.station.name for s in stops})
     best = {p.seq: p for p in best_case(plan, facts, None if run.status == "ARCHIVED" else now)}
     names = {s.seq: s.station.name for s in stops}
     codes = {s.seq: s.station_code for s in stops}
@@ -331,6 +382,17 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
         return {"scheduled_min": sched_run, "fastest_min": s.min_run_min, "typical_min": typical,
                 "samples": k.run.samples if k else 0,
                 "likely_slack_min": max(0, sched_run - typical) if typical is not None else None}
+
+    def halt(seq: int) -> dict | None:
+        s = by_seq[seq]
+        if s.arr_offset_min is None or s.dep_offset_min is None:
+            return None
+        k = learned.get(seq)
+        typical = k.halt.typical_min if k else None
+        sched_halt = s.dep_offset_min - s.arr_offset_min
+        return {"scheduled_min": sched_halt, "shortest_min": s.min_halt_min, "typical_min": typical,
+                "samples": k.halt.samples if k else 0,
+                "likely_slack_min": max(0, sched_halt - typical) if typical is not None else None}
     order = [s.seq for s in stops]
 
     def passed(seq: int) -> bool:
@@ -396,6 +458,11 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
             "by": last_event.author.name,
         } if last_event else None,
         "now": now.isoformat(),
+        "clock": clock_view(run, real_now) if now == run_now(run, real_now) else
+        {**clock_view(run, real_now), "now": now.isoformat()},
+        "sandbox": run.sandbox_code,
+        "scenario": run.scenario,
+        "autopilot": autopilot_view(run),
         "stops": [{
             "seq": p.seq,
             "code": codes[p.seq],
@@ -409,6 +476,8 @@ def run_view(db: Session, run: TrainRun, now: datetime | None = None) -> dict:
             "run_slack_min": run_slack(p.seq),
             "halt_slack_min": halt_slack(p.seq),
             "section": section(p.seq),
+            "halt": halt(p.seq),
+            "why": why.get(p.seq),
         } for p in preds],
     }
 
@@ -417,7 +486,7 @@ def run_summary(db: Session, run: TrainRun, now: datetime | None = None) -> dict
     v = run_view(db, run, now)
     return {k: v[k] for k in ("id", "train", "run_date", "status", "state", "operator_id", "operator_name",
                               "from", "to", "position", "delay_min", "delay_at", "needs_review_count",
-                              "last_update")} | {
+                              "last_update", "now", "clock", "scenario", "autopilot")} | {
         # Compact route for list cards: which stations are done and where the train is right now.
         "strip": [{"code": s["code"], "name": s["name"], "passed": s["passed"],
                    "here": s["arr"]["source"] == "ACTUAL" and not s["passed"]} for s in v["stops"]],
@@ -449,7 +518,7 @@ def trail(db: Session, run: TrainRun) -> list[dict]:
 
 
 def stop_history(db: Session, run: TrainRun, seq: int, kind: str, now: datetime | None = None) -> dict:
-    now = aware(now) or utcnow()
+    now = aware(now) or run_now(run)
     stops, plan_list, _events, _facts, preds, _learned = compute(db, run, now)
     stop = next((s for s in stops if s.seq == seq), None)
     if stop is None:
@@ -492,21 +561,97 @@ def stop_history(db: Session, run: TrainRun, seq: int, kind: str, now: datetime 
             "revisions": rows}
 
 
-def station_board(db: Session, code: str, now: datetime | None = None) -> list[dict]:
-    now = aware(now) or utcnow()
-    runs = db.execute(select(TrainRun).join(RouteStop, RouteStop.train_number == TrainRun.train_number)
-                      .where(RouteStop.station_code == code, TrainRun.status != "ARCHIVED")
-                      .options(selectinload(TrainRun.train), selectinload(TrainRun.operator))).scalars().unique()
+def station_board(db: Session, code: str, sandbox: str | None = None, now: datetime | None = None) -> list[dict]:
+    """Every train calling at a station (in this demo), each on its own journey clock."""
+    real_now = aware(now) or utcnow()
+    q = (select(TrainRun).join(RouteStop, RouteStop.train_number == TrainRun.train_number)
+         .where(RouteStop.station_code == code, TrainRun.status != "ARCHIVED")
+         .options(selectinload(TrainRun.train), selectinload(TrainRun.operator)))
+    if sandbox is not None:
+        q = q.where(TrainRun.sandbox_code == sandbox, or_(TrainRun.scenario.is_(None), ~TrainRun.scenario.like("lab:%")))
     board = []
-    for run in runs:
-        v = run_view(db, run, now)
+    for run in db.execute(q).scalars().unique():
+        sync_autopilot(db, run, real_now)
+        v = run_view(db, run, real_now=real_now)
         stop = next(s for s in v["stops"] if s["code"] == code)
         expected = stop["arr"]["value"] or stop["dep"]["value"]
-        if expected and datetime.fromisoformat(expected) < now - timedelta(hours=3):
+        journey = datetime.fromisoformat(v["now"])
+        if expected and datetime.fromisoformat(expected) < journey - timedelta(hours=3):
             continue
         board.append({"run_id": run.id, "train": v["train"], "from": v["from"], "to": v["to"],
-                      "position": v["position"], "state": v["state"], "stop": stop, "expected": expected})
+                      "position": v["position"], "state": v["state"], "stop": stop, "expected": expected,
+                      "clock": v["clock"]})
     return sorted(board, key=lambda b: b["expected"] or "")
+
+
+# ───────────────────────────── autopilot ─────────────────────────────
+
+def sync_autopilot(db: Session, run: TrainRun, real_now: datetime | None = None) -> int:
+    """Post every autopilot report whose journey time has come. Each goes through apply_event (same
+    validation as a real crew). A deterministic client_event_id makes it safe when several requests
+    do this at once: a report is never written twice. Returns how many were posted."""
+    if not run.autopilot or run.status == "ARCHIVED":
+        return 0
+    script = json.loads(run.autopilot)
+    if run.autopilot_next >= len(script):
+        return 0
+    now = run_now(run, real_now)
+    if script[run.autopilot_next]["t"] > now.isoformat():
+        return 0
+    from .models import User as _User
+    bot = db.execute(select(_User).where(_User.email == AUTOPILOT_EMAIL)).scalar_one_or_none()
+    if bot is None:
+        return 0
+    stops = route_stops(db, run.train_number)
+    learned = learned_for(db, run, stops)
+    posted, i = 0, run.autopilot_next
+    while i < len(script) and script[i]["t"] <= now.isoformat():
+        r = script[i]
+        at = datetime.fromisoformat(r["t"])
+        try:
+            res = apply_event(db, run, bot, r["type"], r["kind"], r["seq"],
+                              datetime.fromisoformat(r["value"]) if r["value"] else None, r["reason"],
+                              client_event_id=f"auto-{run.id}-{i}", now=at, learned=learned)
+            posted += 0 if res.get("duplicate") else 1
+        except (HTTPException, IntegrityError):
+            db.rollback()                  # another request posted it, or the crew took over: skip it
+        i += 1
+        if run.autopilot_next < i:
+            run.autopilot_next = i
+            db.commit()
+    return posted
+
+
+AUTOPILOT_EMAIL = "autopilot@railpulse.demo"
+
+
+def stop_autopilot(run: TrainRun) -> None:
+    """The real crew takes over: the simulated crew posts nothing more."""
+    run.autopilot = None
+    run.autopilot_next = 0
+
+
+def export_run(db: Session, run: TrainRun) -> dict:
+    """One journey as data: timetable (with learned figures), every event, every expected-time revision."""
+    stops, plan, events, _facts, _preds, learned = compute(db, run)
+    revs = db.execute(select(EtaRevision).where(EtaRevision.run_id == run.id).order_by(EtaRevision.id)).scalars()
+    iso = lambda d: aware(d).isoformat() if d else None  # noqa: E731
+    return {
+        "train": {"number": run.train_number, "name": run.train.name}, "run_id": run.id,
+        "scheduled_start": iso(run.scheduled_start), "clock": clock_view(run, utcnow()),
+        "timetable": [{"seq": p.seq, "station": p.station_code, "sched_arr": iso(p.sched_arr),
+                       "sched_dep": iso(p.sched_dep), "fastest_run_min": p.min_run_min,
+                       "typical_run_min": p.typical_run_min, "shortest_halt_min": p.min_halt_min,
+                       "typical_halt_min": p.typical_halt_min, "passengers_board": p.is_commercial,
+                       "learned_from_runs": learned[p.seq].run.samples if p.seq in learned else 0}
+                      for p in plan],
+        "events": [{"id": e.id, "type": e.event_type, "kind": e.kind, "seq": e.stop_seq,
+                    "value": iso(e.value_time), "reason": e.reason, "supersedes": e.supersedes_event_id,
+                    "by": e.author.name, "role": e.author.role, "at": iso(e.created_at)} for e in events],
+        "eta_revisions": [{"id": r.id, "seq": r.stop_seq, "kind": r.kind, "eta": iso(r.eta), "source": r.source,
+                           "needs_review": r.needs_review, "caused_by_event": r.caused_by_event_id,
+                           "at": iso(r.created_at)} for r in revs],
+    }
 
 
 def default_now() -> datetime:

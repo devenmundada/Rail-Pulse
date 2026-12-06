@@ -21,6 +21,28 @@ export function saveSession(session) {
   }
 }
 
+// ───────────── private demo (sandbox) ─────────────
+// Every reviewer gets their own copy of the demo. The code is kept per browser, so the operator and
+// passenger tabs of one browser share it; it can be entered on another device to open the same demo.
+const SANDBOX_KEY = "railpulse.sandbox";
+
+export function loadSandbox() {
+  try {
+    return localStorage.getItem(SANDBOX_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSandbox(code) {
+  try {
+    if (code) localStorage.setItem(SANDBOX_KEY, code);
+    else localStorage.removeItem(SANDBOX_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 // ───────────── API ─────────────
 export class ApiError extends Error {
   constructor(status, message, detail) {
@@ -36,6 +58,7 @@ export async function api(path, { method = "GET", body, token } = {}) {
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(loadSandbox() ? { "X-Sandbox": loadSandbox() } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -75,9 +98,11 @@ export function dayLabel(iso) {
   return dayFmt.format(new Date(iso));
 }
 
-export function ago(iso) {
+// How long ago, measured on the journey's clock when given (the demo runs journeys on their own clock).
+export function ago(iso, nowIso) {
   if (!iso) return "";
-  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  const now = nowIso ? new Date(nowIso).getTime() : Date.now();
+  const min = Math.round((now - new Date(iso).getTime()) / 60000);
   if (min < 1) return "just now";
   if (min < 60) return `${min} min ago`;
   const h = Math.floor(min / 60);
@@ -137,4 +162,24 @@ export function usePoll(fetcher, deps = [], everyMs = 5000) {
   }, deps);
 
   return { data, error, loading, reload, setData };
+}
+
+// Minutes between two ISO times (b - a).
+export function minutesBetween(a, b) {
+  return Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000);
+}
+
+// Journey clock shown in the app: ticks between polls at the journey's speed.
+export function useJourneyNow(clock) {
+  const [, setTick] = useState(0);
+  const base = useRef({ at: Date.now(), clock });
+  if (base.current.clock !== clock) base.current = { at: Date.now(), clock };
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  if (!clock) return null;
+  const elapsed = (Date.now() - base.current.at) / 1000;
+  const speed = clock.mode === "SIM" ? clock.speed || 0 : 1;
+  return new Date(new Date(clock.now).getTime() + elapsed * speed * 1000).toISOString();
 }

@@ -89,9 +89,39 @@ def install_append_only_guards(eng: Engine) -> None:
                     )
 
 
+def add_missing_columns(eng: Engine) -> list[str]:
+    """Tiny forward-only migration: create_all() makes new tables but never changes existing ones,
+    so add any column the models have and the database lacks (all new columns are nullable or
+    defaulted). Safe to run again. Returns what it added."""
+    from sqlalchemy import inspect
+
+    added = []
+    insp = inspect(eng)
+    with eng.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl = col.type.compile(dialect=eng.dialect)
+                default = col.default.arg if col.default is not None and not callable(col.default.arg) else None
+                sql = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl}'
+                if default is not None:
+                    lit = f"'{default}'" if isinstance(default, str) else str(default)
+                    sql += f" DEFAULT {lit}"
+                conn.exec_driver_sql(sql)
+                added.append(f"{table.name}.{col.name}")
+            for idx in table.indexes:                     # indexes on new columns (no-op if present)
+                idx.create(bind=conn, checkfirst=True)
+    return added
+
+
 def create_schema(eng: Engine | None = None) -> None:
     from . import models  # noqa: F401  (registers tables)
 
     eng = eng or engine
     Base.metadata.create_all(eng)
+    add_missing_columns(eng)
     install_append_only_guards(eng)

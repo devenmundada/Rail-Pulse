@@ -62,6 +62,34 @@ function PlanChart({ revs }) {
   );
 }
 
+const dayFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+const dayLabelShort = (iso) => ` · ${dayFmt.format(new Date(iso))}`;
+
+const RULE_TITLE = {
+  recover: "Won back on the way", carry: "Carried forward", actual: "Reported by the crew", estimate: "Crew estimate",
+  needs_review: "Estimate needs review", no_report: "No report yet", wait: "Waits for passengers", technical: "Technical halt",
+  origin: "First station",
+};
+
+// "Why this time?": the engine's working for this one time, step by step.
+function WhyBox({ step }) {
+  const nums = step.scheduled_min !== undefined && step.late_in !== null && step.late_in !== undefined && step.rule === "recover";
+  return (
+    <div className="mb-4 rounded-xl border border-rail/20 bg-rail-soft/60 p-3 text-sm">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-rail">Why this time? · {RULE_TITLE[step.rule] || step.rule}</div>
+      <p className="mt-1 text-slate-800">{step.text}</p>
+      {nums && (
+        <div className="mt-2 grid grid-cols-4 gap-1.5 text-center text-xs">
+          {[["late before", `${step.late_in > 0 ? "+" : ""}${step.late_in}`], ["timetable", `${step.scheduled_min} min`],
+            ["late trains need", `${step.needed_min} min`], ["late after", `${step.late_out > 0 ? "+" : ""}${step.late_out}`]].map(([k, val]) => (
+            <div key={k} className="rounded-lg bg-white px-1 py-1.5"><div className="font-display text-lg font-bold leading-none tabular">{val}</div><div className="mt-0.5 text-slate-500">{k}</div></div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function StopHistorySheet({ runId, stop, onClose }) {
   const { call } = useAuth();
   const [kind, setKind] = useState("arr");
@@ -113,6 +141,7 @@ export function StopHistorySheet({ runId, stop, onClose }) {
               </div>
             </div>
           )}
+          {stop.why?.[kind] && <WhyBox step={stop.why[kind]} />}
           <PlanChart revs={revs} />
           <ol className="relative ml-2 border-l-2 border-slate-200">
             {revs.map((r, i) => (
@@ -125,7 +154,7 @@ export function StopHistorySheet({ runId, stop, onClose }) {
                 </div>
                 <div className="text-sm text-slate-700">{causeSentence(r)}</div>
                 {r.cause?.reason && <div className="text-sm italic text-slate-600">“{r.cause.reason}”</div>}
-                <div className="text-xs text-slate-500">{r.live ? "now (not a recorded change)" : <>changed at {hhmm(r.at)} · {ago(r.at)}</>}</div>
+                <div className="text-xs text-slate-500">{r.live ? "now (not a recorded change)" : <>changed at {hhmm(r.at)}{r.at && dayLabelShort(r.at)}</>}</div>
               </li>
             ))}
           </ol>
@@ -141,7 +170,7 @@ const TYPE = {
   CONFIRM: [Check, "text-blue-700", (e) => `Confirmed the calculated ${e.kind === "arr" ? "arrival" : "departure"} time at ${e.station}`],
 };
 
-export function Trail({ items }) {
+export function Trail({ items, now }) {
   const [open, setOpen] = useState(null);
   if (!items) return <Skeleton rows={2} />;
   if (!items.length) return <p className="py-6 text-center text-slate-600">No updates yet. The timetable is shown.</p>;
@@ -162,7 +191,7 @@ export function Trail({ items }) {
                   </div>
                   {e.reason && <div className="text-sm italic text-slate-700">“{e.reason}”</div>}
                   <div className="text-xs text-slate-600">
-                    by <b>{e.by.name}</b> · {hhmm(e.at)} · {ago(e.at)}
+                    by <b>{e.by.name}</b> · {hhmm(e.at)} · {ago(e.at, now)}
                   </div>
                 </div>
               </div>

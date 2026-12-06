@@ -48,18 +48,24 @@ def test_run_list_has_a_route_strip(client):
 
 
 def test_next_station_check_after_departure(client):
-    h = login(client, "op.vidarbha@railpulse.demo")
-    run_id = next(r["id"] for r in client.get("/api/runs", headers=h).json() if r["train"]["number"] == "12105")
-    assert client.get(f"/api/runs/{run_id}", headers=h).json()["next_check"] is None   # not departed yet
-    r = client.post(f"/api/operator/runs/{run_id}/events", headers=h,
-                    json={"event_type": "ACTUAL", "kind": "dep", "stop_seq": 1})
-    check = r.json()["run"]["next_check"]
-    assert check["name"] == "Kalyan Jn" and check["after"] == "Mumbai CSMT" and check["value"]
-    r = client.post(f"/api/operator/runs/{run_id}/events", headers=h,      # "Looks right"
+    h = login(client, "op.shatabdi@railpulse.demo")
+    run = next(r for r in client.get("/api/runs", headers=h).json() if r["train"]["number"] == "12002")
+    view = client.get(f"/api/runs/{run['id']}", headers=h).json()
+    assert view["next_check"] is None and view["clock"]["paused"]          # not departed yet; clock waits
+    sched_dep = view["stops"][0]["sched_dep"]
+    # Simulated clock: "it left at the timetable time" moves the journey clock forward to then.
+    r = client.post(f"/api/operator/runs/{run['id']}/events", headers=h,
+                    json={"event_type": "ACTUAL", "kind": "dep", "stop_seq": 1, "value_time": sched_dep})
+    assert r.status_code == 200, r.text
+    v = r.json()["run"]
+    assert v["stops"][0]["dep"]["delay_min"] == 0 and v["clock"]["now"] >= sched_dep
+    check = v["next_check"]
+    assert check["name"] == "Mathura Jn" and check["after"] == "New Delhi" and check["value"]
+    r = client.post(f"/api/operator/runs/{run['id']}/events", headers=h,      # "Looks right"
                     json={"event_type": "CONFIRM", "kind": "arr", "stop_seq": check["seq"]})
     assert r.status_code == 200 and r.json()["run"]["next_check"] is None
-    trail = client.get(f"/api/runs/{run_id}/trail", headers=h).json()
-    assert trail[0]["type"] == "CONFIRM" and trail[0]["station"] == "Kalyan Jn"
+    trail = client.get(f"/api/runs/{run['id']}/trail", headers=h).json()
+    assert trail[0]["type"] == "CONFIRM" and trail[0]["station"] == "Mathura Jn"
 
 
 def test_wrong_password(client):

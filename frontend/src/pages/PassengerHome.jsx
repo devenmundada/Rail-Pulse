@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Calculator, ChevronRight, MapPin, Search, Smartphone, TrainFront } from "lucide-react";
+import { Bot, Calculator, ChevronRight, FlaskConical, MapPin, Search, Sigma, Smartphone, TrainFront } from "lucide-react";
 import { useAuth } from "../auth";
 import { usePoll } from "../lib";
 import { HINDI } from "../stations";
 import { Card, DelayAt, ErrorNote, Eyebrow, Layout, LiveBadge, RouteStrip, Skeleton, TrainPlate } from "../components/ui";
 
-const POPULAR = ["NDLS", "NGP", "SC", "MMCT", "BPQ", "CSMT"];
+const POPULAR = ["NDLS", "NGP", "AGC", "CSMT", "HWH", "VGLJ"];
 
 export default function PassengerHome() {
   const { call } = useAuth();
@@ -31,6 +31,10 @@ export default function PassengerHome() {
         </h1>
         <p className="mt-2 max-w-xl text-slate-600">
           Times reported by the crew on board and recalculated for every station ahead. No account, no app to install.
+        </p>
+        <p className="mt-2 max-w-xl rounded-xl bg-rail-soft px-3 py-2 text-sm text-slate-700">
+          <b>Demo:</b> each journey runs on its own clock so you can watch hours in minutes. <b>Vidarbha</b> and <b>Gitanjali</b> are
+          reported by a simulated crew; open one and watch. Use <i>Play</i>, <i>Next event</i> or <i>Restart</i> on any train.
         </p>
         <label className="relative mt-5 block">
           <span className="sr-only">Search trains or stations</span>
@@ -58,6 +62,11 @@ export default function PassengerHome() {
                       <span className="text-lg font-semibold leading-tight">{r.train.name}</span>
                     </div>
                     <div className="mt-1 text-sm text-slate-500">{r.from} → {r.to}</div>
+                    {r.autopilot && !r.autopilot.done && (
+                      <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-rail-soft px-1.5 py-0.5 text-[11px] font-semibold text-rail">
+                        <Bot className="h-3 w-3" aria-hidden />{r.clock?.speed ? `Runs by itself · 1 min = ${r.clock.speed / 60} h` : "Runs by itself · starts when you open it"}
+                      </div>
+                    )}
                   </div>
                   <DelayAt min={r.delay_min} at={r.delay_at} />
                 </div>
@@ -91,6 +100,10 @@ export default function PassengerHome() {
       </div>
 
       <section className="mt-10 rounded-2xl bg-rail p-5 text-white sm:p-6" aria-label="How RailPulse knows">
+        <div className="mb-4 flex flex-wrap gap-2">
+          <Link to="/how" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-board px-3 text-sm font-semibold text-black"><Sigma className="h-4 w-4" aria-hidden />The maths, live</Link>
+          <Link to="/lab" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm font-semibold text-white hover:bg-white/20"><FlaskConical className="h-4 w-4" aria-hidden />Test every case</Link>
+        </div>
         <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-board">How RailPulse knows</div>
         <ol className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-3">
           {[
