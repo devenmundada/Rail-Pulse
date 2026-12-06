@@ -21,13 +21,18 @@ Every day, millions of Indian Railways passengers wait without knowing when thei
 - App: **https://rail-pulse-lilac.vercel.app** (Vercel, Singapore region · Neon Postgres, Singapore)
 - Demo password for all accounts: `railpulse123`
 
-Opening the link shows the **login page first**. From there: one-tap demo accounts, or **Continue as a passenger (no account)**.
+Opening the link shows the **login page first**. The main button, **Start as the train manager**, logs you in to 12722 Dakshin and opens its screen. You can also **Continue as a passenger (no account)**. The other demo accounts and email login are one tap further down.
 
-### Test it yourself in 3 minutes
-1. **Continue as a passenger.** Open **12105 Vidarbha** or **12859 Gitanjali**: a simulated crew reports them by itself on a fast **journey clock** (1 real minute = 2 or 4 journey hours). Pick your station and watch the expected time, the reasons and the history change.
-2. **Log in as `op.dakshin`** and drive **12722 Dakshin**: tap *Arrived at Agra*, or one of the chips (*5 early · On time · +10 · +30 · +60 late*). The journey clock jumps to that moment, and every station ahead is recalculated. Open the *Passenger view* link to see it as a passenger.
-3. Open the **Test lab** and press **Run every case**: 23 cases (on time, absorbed, partly recovered, delay appears later, early at passenger and technical stops, estimates, needs-review, no report, correction, double tap, overnight, wrong order, append-only, roles, private demo, archived). Each builds a real journey and **recomputes the numbers independently** to check the engine.
-4. Open **How it works**: the rule, a live what-if calculator with the working at every station, the learned section times, and a backtest of how far off each forecasting method was.
+### See the core in 60 seconds
+1. **Start as the train manager** (12722 Dakshin).
+2. Tap **+30 late** at Agra. Every station ahead is recalculated, and the times that changed are highlighted with their old value ("was 12:35"). Stations where the timetable's spare time absorbs the delay stay unchanged.
+3. Tap **History** on any station to see who changed what, when and why. Nothing is ever overwritten.
+4. Open **Passenger view** to see the same times, read-only.
+
+### Then, if you have time
+- **Self-reporting trains:** open **12105 Vidarbha** or **12859 Gitanjali** (as a passenger, or with their accounts). A simulated crew reports them by itself on a fast **journey clock** (1 real minute = 2 or 4 journey hours).
+- **Test lab:** press **Run every case**. There are 23 cases: on time, absorbed, partly recovered, delay appears later, early at passenger and technical stops, estimates, needs-review, no report, correction, double tap, overnight, wrong order, append-only, roles, private demo, archived. Each builds a real journey and **recomputes the numbers independently** to check the engine.
+- **How it works:** the rule, a live what-if calculator with the working at every station, the learned section times, and a backtest of how far off each forecasting method was.
 
 | Account | Email (password `railpulse123`) | What it shows |
 |---|---|---|

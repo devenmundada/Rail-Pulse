@@ -34,7 +34,9 @@ function nextAction(stops) {
 }
 
 const label = (kind, name) => (kind === "arr" ? `Arrived at ${name}` : `Departed from ${name}`);
-const changedText = (n) => (n ? `${n} expected time${n === 1 ? "" : "s"} updated` : "no other times changed");
+const changedText = (n) => (n ? `${n} time${n === 1 ? "" : "s"} changed, highlighted in the list` : "no other times changed");
+// {"<seq><kind>": time before the change} for the times the last report moved.
+const flashOf = (changes) => Object.fromEntries((changes || []).map((c) => [`${c.seq}${c.kind}`, c.before]));
 const what = (kind) => (kind === "arr" ? "arrival at" : "departure from");
 
 export default function OperatorConsole() {
@@ -52,6 +54,7 @@ export default function OperatorConsole() {
   const [pick, setPick] = useState(null);           // a tapped time: {stop, kind}
   const [pending, setPending] = useState(null);      // a big-button tap waiting out its undo window
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [flash, setFlash] = useState(null);           // times the last report changed, highlighted for a while
   const pendingRef = useRef(null);
 
   useEffect(() => {
@@ -59,6 +62,12 @@ export default function OperatorConsole() {
     const t = setTimeout(() => setToast(null), 6000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(null), 20000);
+    return () => clearTimeout(t);
+  }, [flash]);
 
   const v = run.data;
   const action = useMemo(() => (v ? nextAction(v.stops) : null), [v]);
@@ -72,6 +81,7 @@ export default function OperatorConsole() {
       const res = await call(`/api/operator/runs/${id}/events`, { method: "POST", body: { client_event_id: newId(), ...body } });
       if (res.run) run.setData(res.run);
       trail.reload();
+      setFlash(flashOf(res.changes));
       setToast(`${doneText} · ${changedText(res.changes?.length || 0)}`);
       return true;
     } catch (e) {
@@ -229,7 +239,7 @@ export default function OperatorConsole() {
                 </div>
                 <div className="mt-3 text-sm text-white/80">
                   {sim
-                    ? <>Records <span className="time text-base font-semibold text-white">{hhmm(tapTime())}</span> on the journey clock (the expected time, or now if later)</>
+                    ? <>Records <span className="time text-base font-semibold text-white">{hhmm(pending ? pending.at : tapTime())}</span> on the journey clock (the expected time, or now if later)</>
                     : <>Records the time now · expected <span className="time text-base font-semibold text-white">{hhmm(action.stop[action.kind].value)}</span></>}
                 </div>
                 {pending && (
@@ -282,7 +292,7 @@ export default function OperatorConsole() {
               {!archived && <p className="mb-2 text-sm text-slate-600">Tap a time to confirm it or change it.</p>}
               <Card className="overflow-hidden p-0">
                 {upcoming.map((s, i) => (
-                  <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} readOnly={archived}
+                  <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} readOnly={archived} flash={flash}
                     onPick={(kind) => setPick({ stop: s, kind })} onHistory={() => setHistoryStop(s)} />
                 ))}
               </Card>
@@ -332,6 +342,7 @@ export default function OperatorConsole() {
           onSaved={(res, text) => {
             if (res.run) run.setData(res.run);
             trail.reload();
+            setFlash(flashOf(res.changes));
             setToast(`${text} · ${changedText(res.changes?.length || 0)}`);
             setSheet(null);
           }} />
@@ -350,7 +361,7 @@ export default function OperatorConsole() {
   );
 }
 
-function StationRow({ stop: s, isNext, readOnly, onPick, onHistory }) {
+function StationRow({ stop: s, isNext, readOnly, flash, onPick, onHistory }) {
   return (
     <div className={`border-b border-slate-100 px-4 py-3.5 last:border-0 ${isNext ? "bg-rail-soft/60" : ""}`}>
       <div className="flex items-center justify-between gap-2">
@@ -364,15 +375,15 @@ function StationRow({ stop: s, isNext, readOnly, onPick, onHistory }) {
         </button>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <TimeTile stop={s} kind="arr" readOnly={readOnly} onPick={onPick} />
-        <TimeTile stop={s} kind="dep" readOnly={readOnly} onPick={onPick} />
+        <TimeTile stop={s} kind="arr" readOnly={readOnly} onPick={onPick} flash={flash} />
+        <TimeTile stop={s} kind="dep" readOnly={readOnly} onPick={onPick} flash={flash} />
       </div>
     </div>
   );
 }
 
 // One time as a tile: "Arrives" (sky) and "Leaves" (indigo) look clearly different. Tap to act.
-function TimeTile({ stop, kind, readOnly, onPick }) {
+function TimeTile({ stop, kind, readOnly, onPick, flash }) {
   const arr = kind === "arr";
   const sched = arr ? stop.sched_arr : stop.sched_dep;
   if (!sched) {
@@ -385,12 +396,14 @@ function TimeTile({ stop, kind, readOnly, onPick }) {
   const p = stop[kind];
   const Icon = arr ? ArrowDownToLine : ArrowUpFromLine;
   const interactive = !readOnly && p.source !== "ACTUAL";
+  const key = `${stop.seq}${kind}`;
+  const changed = !!flash && key in flash;
   const Tag = interactive ? "button" : "div";
   return (
     <Tag onClick={interactive ? () => onPick(kind) : undefined}
       aria-label={interactive ? `${stop.name}: ${arr ? "arrives" : "leaves"} ${hhmm(p.value)}. Tap to confirm or change.` : undefined}
       className={`w-full rounded-xl border-l-4 px-3 py-2 text-left ${arr ? "border-sky-500 bg-sky-50" : "border-indigo-500 bg-indigo-50"} ${
-        interactive ? "transition hover:shadow-md active:scale-[0.99]" : ""}`}>
+        interactive ? "transition hover:shadow-md active:scale-[0.99]" : ""} ${changed ? "ring-2 ring-board ring-offset-1" : ""}`}>
       <div className={`flex items-center justify-between text-xs font-semibold uppercase tracking-wide ${arr ? "text-sky-800" : "text-indigo-800"}`}>
         <span className="flex items-center gap-1"><Icon className="h-3.5 w-3.5" aria-hidden />{arr ? "Arrives" : "Leaves"}</span>
         {interactive && <ChevronRight className="h-4 w-4 opacity-60" aria-hidden />}
@@ -399,6 +412,11 @@ function TimeTile({ stop, kind, readOnly, onPick }) {
         <span className="time text-3xl font-bold leading-none">{hhmm(p.value)}</span>
         {dayLabel(p.value) && <span className="text-xs text-slate-500">{dayLabel(p.value)}</span>}
       </div>
+      {changed && (
+        <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-board/80 px-1.5 py-0.5 text-[11px] font-semibold text-black">
+          Just changed{flash[key] ? <> · was <span className="tabular line-through">{hhmm(flash[key])}</span></> : null}
+        </div>
+      )}
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
         <DelayChip min={p.delay_min} /><span>sched {hhmm(sched)}</span>
       </div>

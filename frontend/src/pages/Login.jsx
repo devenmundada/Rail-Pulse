@@ -1,8 +1,8 @@
 // The front door. Opening the app lands here: the product in one picture (computed live by the engine),
-// how to test it in three minutes, one-tap demo accounts, and a guest option for passengers.
-import { useEffect, useState } from "react";
+// the core path in 60 seconds (train manager first), a guest option, and the other accounts and email login folded away.
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { ArrowRight, Bot, FlaskConical, ShieldCheck, Sigma, TrainFront, User } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, ShieldCheck, TrainFront, User } from "lucide-react";
 import { useAuth } from "../auth";
 import { api } from "../lib";
 import { ErrorNote, Lamp, Logo } from "../components/ui";
@@ -71,6 +71,7 @@ export default function Login() {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const from = location.state?.from;
+  const loggedInHere = useRef(false);   // set on a successful login on this page (not when already logged in)
   // Back to the page that asked for a login; train managers go to their trains unless that was an operator page.
   const home = (u) => {
     const op = ["OPERATOR", "ADMIN"].includes(u?.role);
@@ -78,18 +79,21 @@ export default function Login() {
     return op ? "/operator" : "/";
   };
 
-  if (entered) return <Navigate to={home(user)} replace />;
+  if (entered) return <Navigate to={home(user)} replace state={loggedInHere.current ? { justLoggedIn: true } : undefined} />;
 
   async function submit(e, demoEmail) {
     e?.preventDefault();
     setBusy(true);
     setError(null);
     try {
+      loggedInHere.current = true;
       const u = demoEmail
         ? await login(demoEmail, DEMO_PASSWORD)
         : mode === "login" ? await login(email, password) : await register(name, email, password);
-      navigate(home(u), { replace: true });
+      navigate(home(u), { replace: true, state: { justLoggedIn: true } });
     } catch (err) {
+      loggedInHere.current = false;
+      err.fromDemo = !!demoEmail;   // show the error next to the button that was used
       setError(err);
     } finally {
       setBusy(false);
@@ -114,6 +118,15 @@ export default function Login() {
             The train crew reports what happens. RailPulse recalculates every station ahead, including the time a late train
             wins back, and passengers see it within seconds. Every change is kept with who made it and why.
           </p>
+          {/* Phones: the hero is long, so put the main way in right under it. */}
+          <div className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-2 lg:hidden">
+            <button disabled={busy} onClick={(e) => submit(e, ACCOUNTS[0].email)}
+              className="flex h-12 items-center justify-center gap-2 rounded-xl bg-board px-3 font-semibold text-rail disabled:opacity-60">
+              <TrainFront className="h-5 w-5" aria-hidden />{busy ? "Logging in…" : "Start as the train manager"}
+            </button>
+            <a href="#how-to-test" className="flex h-12 items-center rounded-xl px-3 text-sm font-semibold text-white ring-1 ring-white/30">More</a>
+          </div>
+          {error?.fromDemo && <div className="mt-2 lg:hidden"><ErrorNote error={error} /></div>}
           <Story />
         </div>
         <p className="mt-8 hidden text-xs text-white/50 lg:block">A product case for Indian Railways · timetables and past journeys are realistic demo data</p>
@@ -121,79 +134,104 @@ export default function Login() {
 
       <section className="flex items-start justify-center px-4 py-8 sm:px-8 lg:items-center">
         <div className="w-full max-w-md">
-          <div className="rounded-2xl border border-board/70 bg-[#fffbea] p-4">
-            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7a5b00]">How to test it in 3 minutes</div>
+          <div id="how-to-test" className="scroll-mt-4 rounded-2xl border border-board/70 bg-[#fffbea] p-4">
+            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7a5b00]">See the core in 60 seconds</div>
             <ol className="mt-2 space-y-1.5 text-sm text-slate-800">
-              <li><b>1.</b> <b>Continue as a passenger</b>: two trains run by themselves on a fast journey clock (1 minute = 2 to 4 hours). Watch times, reasons and history change.</li>
-              <li><b>2.</b> Log in as <b>12722 Dakshin</b>: tap <i>Arrived</i> / <i>Departed</i> or <i>+30 late</i> and watch every station ahead react.</li>
-              <li><b>3.</b> Open the <b className="inline-flex items-center gap-0.5"><FlaskConical className="h-3.5 w-3.5" aria-hidden />Test lab</b> → <i>Run every case</i>: 23 cases, each checked independently.</li>
-              <li><b>4.</b> <b className="inline-flex items-center gap-0.5"><Sigma className="h-3.5 w-3.5" aria-hidden />How it works</b>: the maths, a live calculator, accuracy.</li>
+              <li><b>1.</b> Start as the <b>train manager</b> of 12722 Dakshin (button below).</li>
+              <li><b>2.</b> Tap <b>+30 late</b> at Agra: every station ahead is recalculated, and the changed times light up.</li>
+              <li><b>3.</b> Tap <b>History</b> on any station: who changed what, when and why. Nothing is ever overwritten.</li>
+              <li><b>4.</b> Open <b>Passenger view</b>: the same times, read-only.</li>
             </ol>
-            <p className="mt-2 text-xs text-slate-600">Your demo is private: other reviewers never see your taps.</p>
+            <p className="mt-2 text-xs text-slate-600">
+              Then, if you have time: two trains that report by themselves, the <b>Test lab</b> (23 cases, each checked) and <b>How it works</b> (the maths).
+              Your demo is private: other reviewers never see your taps.
+            </p>
           </div>
 
-          <button onClick={() => { continueAsGuest(); navigate(from || "/", { replace: true }); }}
-            className="group mt-4 flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-card transition hover:border-rail hover:shadow-lift">
-            <span>
-              <span className="block font-semibold">Continue as a passenger (no account)</span>
-              <span className="block text-sm text-slate-600">Live times for any train or station, read-only</span>
+          <button disabled={busy} onClick={(e) => submit(e, ACCOUNTS[0].email)}
+            className="group mt-4 flex w-full items-center justify-between gap-3 rounded-2xl bg-rail p-4 text-left text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-60">
+            <span className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-board text-rail"><TrainFront className="h-6 w-6" aria-hidden /></span>
+              <span>
+                <span className="block font-semibold">{busy ? "Logging in…" : "Start as the train manager"}</span>
+                <span className="block text-sm text-white/75">12722 Dakshin Express · report times, watch the cascade</span>
+              </span>
             </span>
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rail text-white transition group-hover:translate-x-0.5">
-              <ArrowRight className="h-5 w-5" aria-hidden />
-            </span>
+            <ArrowRight className="h-5 w-5 shrink-0 transition group-hover:translate-x-0.5" aria-hidden />
           </button>
 
-          <div className="mt-6">
-            <div className="mb-2 flex items-baseline justify-between">
-              <span className="text-sm font-semibold">Demo accounts · one tap</span>
-              <span className="text-xs text-slate-500">password <code className="rounded bg-slate-100 px-1">{DEMO_PASSWORD}</code></span>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {ACCOUNTS.map((d) => (
-                <button key={d.email} disabled={busy} onClick={(e) => submit(e, d.email)}
-                  className="flex min-h-14 items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition hover:border-rail hover:bg-rail-soft disabled:opacity-60">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rail-soft text-rail"><d.Icon className="h-5 w-5" aria-hidden /></span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold">{d.label}</span>
-                    <span className="block text-xs leading-snug text-slate-500">{d.sub}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <button onClick={() => { continueAsGuest(); navigate(from || "/", { replace: true }); }}
+            className="group mt-2 flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-card transition hover:border-rail hover:shadow-lift">
+            <span className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rail-soft text-rail"><User className="h-6 w-6" aria-hidden /></span>
+              <span>
+                <span className="block font-semibold">Continue as a passenger (no account)</span>
+                <span className="block text-sm text-slate-600">Live times for any train or station, read-only</span>
+              </span>
+            </span>
+            <ArrowRight className="h-5 w-5 shrink-0 text-rail transition group-hover:translate-x-0.5" aria-hidden />
+          </button>
+          {error?.fromDemo && <div className="mt-2"><ErrorNote error={error} /></div>}
 
-          <div className="my-6 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">
-            <span className="h-px flex-1 bg-slate-200" />Or with an email<span className="h-px flex-1 bg-slate-200" />
-          </div>
-          <div className="mb-4 grid grid-cols-2 rounded-xl bg-slate-200/70 p-1 text-sm">
-            {["login", "register"].map((m) => (
-              <button key={m} onClick={() => setMode(m)}
-                className={`h-9 rounded-lg font-semibold transition ${mode === m ? "bg-white text-rail shadow-card" : "text-slate-600"}`}>
-                {m === "login" ? "Log in" : "Passenger sign-up"}
-              </button>
-            ))}
-          </div>
-          <form onSubmit={submit} className="space-y-3">
-            {mode === "register" && (
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium text-slate-700">Your name</span>
-                <input className={input} value={name} onChange={(e) => setName(e.target.value)} required minLength={2} autoComplete="name" />
-              </label>
-            )}
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium text-slate-700">Email</span>
-              <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-sm font-medium text-slate-700">Password</span>
-              <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required
-                minLength={mode === "register" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"} />
-            </label>
-            <ErrorNote error={error} />
-            <button disabled={busy} className="h-12 w-full rounded-xl bg-rail font-semibold text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-60">
-              {busy ? "Please wait…" : mode === "login" ? "Log in" : "Create passenger account"}
-            </button>
-          </form>
+          <details className="group mt-6 rounded-2xl border border-slate-200 bg-white">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold">
+              <span>More demo accounts <span className="font-normal text-slate-500">· 4 more trains, admin, passenger</span></span>
+              <ChevronDown className="h-4 w-4 text-slate-500 transition group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="border-t border-slate-100 p-3">
+              <div className="mb-2 text-xs text-slate-500">One tap logs in · password <code className="rounded bg-slate-100 px-1">{DEMO_PASSWORD}</code></div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {ACCOUNTS.slice(1).map((d) => (
+                  <button key={d.email} disabled={busy} onClick={(e) => submit(e, d.email)}
+                    className="flex min-h-14 items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left transition hover:border-rail hover:bg-rail-soft disabled:opacity-60">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rail-soft text-rail"><d.Icon className="h-5 w-5" aria-hidden /></span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">{d.label}</span>
+                      <span className="block text-xs leading-snug text-slate-500">{d.sub}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </details>
+
+          <details className="group mt-2 rounded-2xl border border-slate-200 bg-white">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold">
+              <span>Log in or sign up with an email</span>
+              <ChevronDown className="h-4 w-4 text-slate-500 transition group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="border-t border-slate-100 p-4">
+              <div className="mb-4 grid grid-cols-2 rounded-xl bg-slate-200/70 p-1 text-sm">
+                {["login", "register"].map((m) => (
+                  <button key={m} onClick={() => setMode(m)}
+                    className={`h-9 rounded-lg font-semibold transition ${mode === m ? "bg-white text-rail shadow-card" : "text-slate-600"}`}>
+                    {m === "login" ? "Log in" : "Passenger sign-up"}
+                  </button>
+                ))}
+              </div>
+              <form onSubmit={submit} className="space-y-3">
+                {mode === "register" && (
+                  <label className="block">
+                    <span className="mb-1 block text-sm font-medium text-slate-700">Your name</span>
+                    <input className={input} value={name} onChange={(e) => setName(e.target.value)} required minLength={2} autoComplete="name" />
+                  </label>
+                )}
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium text-slate-700">Email</span>
+                  <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium text-slate-700">Password</span>
+                  <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required
+                    minLength={mode === "register" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"} />
+                </label>
+                {!error?.fromDemo && <ErrorNote error={error} />}
+                <button disabled={busy} className="h-12 w-full rounded-xl bg-rail font-semibold text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-60">
+                  {busy ? "Please wait…" : mode === "login" ? "Log in" : "Create passenger account"}
+                </button>
+              </form>
+            </div>
+          </details>
           <p className="mt-6 text-center text-xs text-slate-500">
             Train managers are created by the railway; passengers can sign up. <Link to="/how" className="underline">How it works</Link>
           </p>

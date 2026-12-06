@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Bot, ChevronRight, Clock, FlaskConical, RotateCcw, TrainFront, TriangleAlert } from "lucide-react";
 import { useAuth } from "../auth";
 import { ago, usePoll } from "../lib";
@@ -15,6 +15,16 @@ export default function OperatorHome() {
   const runs = usePoll(() => call("/api/operator/runs"), [], 10000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const justLoggedIn = !!location.state?.justLoggedIn;
+
+  // Straight after logging in, a train manager with one train goes right to it (one tap less).
+  useEffect(() => {
+    if (!justLoggedIn || !runs.data) return;
+    const own = runs.data.filter((r) => !r.scenario?.startsWith("lab:"));
+    if (own.length === 1) navigate(`/operator/run/${own[0].id}`, { replace: true });
+  }, [justLoggedIn, runs.data, navigate]);
 
   async function resetDemo() {
     if (!window.confirm("Start fresh demo journeys from the current time? Old journeys are archived (never deleted).")) return;
