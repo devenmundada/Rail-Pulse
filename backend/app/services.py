@@ -568,7 +568,7 @@ def station_board(db: Session, code: str, sandbox: str | None = None, now: datet
          .where(RouteStop.station_code == code, TrainRun.status != "ARCHIVED")
          .options(selectinload(TrainRun.train), selectinload(TrainRun.operator)))
     if sandbox is not None:
-        q = q.where(TrainRun.sandbox_code == sandbox, or_(TrainRun.scenario.is_(None), ~TrainRun.scenario.like("lab:%")))
+        q = q.where(TrainRun.sandbox_code == sandbox, or_(TrainRun.scenario.is_(None), ~(TrainRun.scenario.like("lab:%") | TrainRun.scenario.like("guide:%"))))
     board = []
     for run in db.execute(q).scalars().unique():
         sync_autopilot(db, run, real_now)

@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, usePa
 import { AuthProvider, useAuth } from "./auth";
 import { Logo, Spinner } from "./components/ui";
 import HowItWorks from "./pages/HowItWorks";
+import DemoHome from "./pages/DemoHome";
 import Lab from "./pages/Lab";
 import Login from "./pages/Login";
 import OperatorConsole from "./pages/OperatorConsole";
@@ -67,7 +68,9 @@ export default function App() {
           <Route path="/lab" element={<Entered><Lab /></Entered>} />
           <Route path="/how" element={<Entered><HowItWorks /></Entered>} />
           <Route path="/operator" element={<Entered operator><OperatorHome /></Entered>} />
-          <Route path="/operator/run/:id" element={<Entered operator><OperatorConsole /></Entered>} />
+          <Route path="/operator/run/:id" element={<Entered operator><OperatorConsole key="crew" /></Entered>} />
+          <Route path="/demo" element={<Entered><DemoHome /></Entered>} />
+          <Route path="/demo/run/:id" element={<Entered operator><OperatorConsole key="demo" demo /></Entered>} />
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </BrowserRouter>

@@ -53,3 +53,11 @@ body {
   .live-dot, .sheet-in { animation: none; }
   * { transition: none !important; }
 }
+
+/* Guided demo: the thing to tap next glows yellow. */
+@keyframes guide-glow {
+  0%, 100% { box-shadow: 0 0 0 3px #ffd200, 0 0 0 7px rgb(255 210 0 / 0.25); }
+  50% { box-shadow: 0 0 0 3px #ffd200, 0 0 0 12px rgb(255 210 0 / 0.05); }
+}
+.guide-hl { animation: guide-glow 1.4s ease-in-out infinite; position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .guide-hl { animation: none; box-shadow: 0 0 0 4px #ffd200; } }

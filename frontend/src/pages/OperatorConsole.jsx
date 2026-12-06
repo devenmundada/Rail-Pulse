@@ -1,12 +1,15 @@
 // Operator: the run console. One big button for the next thing that happens (with a few seconds to
 // undo), a check of the next station right after every departure, estimates with an impact preview
 // before saving, and the full trail.
+// Two modes: the crew app (/operator/run/:id: only what the crew needs to run the journey) and the demo
+// (/demo/run/:id: the same console plus the step-by-step guide, delay shortcuts and the journey clock).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   ArrowDownToLine, ArrowUpFromLine, Bot, Check, ChevronDown, ChevronRight, ExternalLink, Flag, History, ListChecks,
   ListOrdered, Pencil, RotateCcw, Route, TriangleAlert,
 } from "lucide-react";
+import { Guide, GUIDE_SCENARIO, guideTarget } from "../components/guide";
 import { useAuth } from "../auth";
 import { Link } from "react-router-dom";
 import { addMinutes, dayLabel, fromIstInput, hhmm, newId, toIstInput, useJourneyNow, usePoll } from "../lib";
@@ -39,7 +42,7 @@ const changedText = (n) => (n ? `${n} time${n === 1 ? "" : "s"} changed, highlig
 const flashOf = (changes) => Object.fromEntries((changes || []).map((c) => [`${c.seq}${c.kind}`, c.before]));
 const what = (kind) => (kind === "arr" ? "arrival at" : "departure from");
 
-export default function OperatorConsole() {
+export default function OperatorConsole({ demo = false }) {
   const { id } = useParams();
   const { call } = useAuth();
   const run = usePoll(() => call(`/api/runs/${id}`), [id]);
@@ -55,6 +58,8 @@ export default function OperatorConsole() {
   const [pending, setPending] = useState(null);      // a big-button tap waiting out its undo window
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [flash, setFlash] = useState(null);           // times the last report changed, highlighted for a while
+  const [guideStep, setGuideStep] = useState(null);   // the guided demo's current step (what to highlight)
+  const [openedPassenger, setOpenedPassenger] = useState(false);
   const pendingRef = useRef(null);
 
   useEffect(() => {
@@ -73,6 +78,24 @@ export default function OperatorConsole() {
   const action = useMemo(() => (v ? nextAction(v.stops) : null), [v]);
   const journeyNow = useJourneyNow(v?.clock);
   const sim = v?.clock?.mode === "SIM";
+  const guided = demo && v?.scenario === GUIDE_SCENARIO;
+  const hl = (target) => (guided && guideTarget(guideStep) === target ? "guide-hl" : "");
+  const base = demo ? "/demo" : "/operator";
+
+  // Guided demo: bring what glows into view (above the guide pinned at the bottom) whenever the step changes.
+  useEffect(() => {
+    if (guideStep == null) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector(".guide-hl");
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const top = 72, bottom = window.innerHeight - (document.getElementById("guide-panel")?.offsetHeight || 0) - 12;
+      if (r.top >= top && r.bottom <= bottom) return;
+      const room = bottom - top;
+      window.scrollBy({ top: r.top - (r.height >= room ? top : top + (room - r.height) / 2), behavior: "smooth" });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [guideStep, tab, showDone]);
 
   const send = useCallback(async (body, doneText) => {
     setBusy(true);
@@ -153,11 +176,29 @@ export default function OperatorConsole() {
 
   return (
     <Layout wide>
-      <div className="mb-3"><BackLink to="/operator">My trains</BackLink></div>
+      <div className="mb-3"><BackLink to={base}>{demo ? "Demo" : "My train"}</BackLink></div>
       <TrainHeader v={v} compact>
-        <JourneyClock v={v} onView={run.setData} operatorPath />
+        {demo ? (
+          guided ? (
+            <details className="mt-4 rounded-2xl bg-black/20 p-3 ring-1 ring-white/10">
+              <summary className="cursor-pointer text-sm font-semibold text-white/85">Journey clock (optional) · not needed for the walkthrough</summary>
+              <ClockHelp />
+              <JourneyClock v={v} onView={run.setData} operatorPath />
+            </details>
+          ) : (
+            <>
+              <JourneyClock v={v} onView={run.setData} operatorPath />
+              {sim && !archived && <ClockHelp />}
+            </>
+          )
+        ) : sim && !archived && (
+          <p className="mt-3 border-t border-white/15 pt-3 text-xs text-white/65">
+            Practice journey: the clock moves to each event as you report it, so you can finish the whole journey in a few minutes.
+            On a real train every tap records the real time.
+          </p>
+        )}
       </TrainHeader>
-      {v.autopilot && !v.autopilot.done && !archived && (
+      {demo && v.autopilot && !v.autopilot.done && !archived && (
         <Card className="mt-3 flex flex-wrap items-center justify-between gap-3 border-rail/20 bg-rail-soft">
           <span className="flex items-start gap-2 text-sm text-slate-700">
             <Bot className="mt-0.5 h-5 w-5 shrink-0 text-rail" aria-hidden />
@@ -172,13 +213,13 @@ export default function OperatorConsole() {
       )}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {/* Left: what the operator does next (stays in view on desktop) */}
-        <section className="lg:sticky lg:top-24 lg:self-start">
+        <section className={guided ? "" : "lg:sticky lg:top-24 lg:self-start"}>
           <Eyebrow className="mb-2">{archived ? "Journey ended" : "Report"}</Eyebrow>
           <ErrorNote error={error} />
 
           {/* Right after a departure: is the next station's expected time right? */}
           {check && checkStop && (
-            <Card className="mt-3 border-rail/25 bg-rail-soft">
+            <Card className={`mt-3 border-rail/25 bg-rail-soft ${hl("check")}`}>
               <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-rail">Left {check.after} · next station check</div>
               <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
                 <div>
@@ -222,10 +263,10 @@ export default function OperatorConsole() {
           ))}
 
           {/* The one big button */}
-          {archived ? <ArchivedNote to="/operator" label="Open today's run" /> : action ? (
+          {archived ? <ArchivedNote to={base} label={demo ? "Back to the demo" : "Open today's run"} /> : action ? (
             <div className="mt-3">
               <button disabled={busy || !!pending} onClick={() => tapBigButton()}
-                className="relative w-full overflow-hidden rounded-3xl bg-rail px-5 pb-5 pt-4 text-left text-white shadow-lift transition hover:bg-rail-deep active:scale-[0.99] disabled:cursor-default">
+                className={`relative w-full overflow-hidden rounded-3xl ${hl("big")} bg-rail px-5 pb-5 pt-4 text-left text-white shadow-lift transition hover:bg-rail-deep active:scale-[0.99] disabled:cursor-default`}>
                 <span className="absolute inset-y-0 left-0 w-2 bg-board" aria-hidden />
                 <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.14em] text-white/70">
                   <span>{pending ? "Saving, you can still undo" : "Tap the moment it happens"}</span>
@@ -239,7 +280,7 @@ export default function OperatorConsole() {
                 </div>
                 <div className="mt-3 text-sm text-white/80">
                   {sim
-                    ? <>Records <span className="time text-base font-semibold text-white">{hhmm(pending ? pending.at : tapTime())}</span> on the journey clock (the expected time, or now if later)</>
+                    ? <>Records <span className="time text-base font-semibold text-white">{hhmm(pending ? pending.at : tapTime())}</span>{demo && " on the journey clock (the expected time, or now if later)"}</>
                     : <>Records the time now · expected <span className="time text-base font-semibold text-white">{hhmm(action.stop[action.kind].value)}</span></>}
                 </div>
                 {pending && (
@@ -248,7 +289,7 @@ export default function OperatorConsole() {
                   </span>
                 )}
               </button>
-              {sim && !pending && (
+              {demo && sim && !pending && (
                 <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3">
                   <div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
                     Or say how it went (vs the timetable {hhmm(action.kind === "arr" ? action.stop.sched_arr : action.stop.sched_dep)})
@@ -257,7 +298,7 @@ export default function OperatorConsole() {
                     {(action.kind === "arr" ? [[-5, "5 early"], [0, "On time"], [10, "+10 late"], [30, "+30 late"], [60, "+60 late"]]
                       : [[0, "On time"], [5, "+5 late"], [15, "+15 late"], [30, "+30 late"], [60, "+60 late"]]).map(([m, t]) => (
                       <button key={m} disabled={busy} onClick={() => tapBigButton(m)}
-                        className={`h-10 rounded-xl text-sm font-semibold transition disabled:opacity-50 ${m < 0 ? "bg-early-soft text-early" : m === 0 ? "bg-go-soft text-go" : m <= 15 ? "bg-caution-soft text-[#8a5a00]" : "bg-stop-soft text-stop"}`}>
+                        className={`h-10 rounded-xl text-sm font-semibold transition disabled:opacity-50 ${m === 30 && action.kind === "arr" ? hl("late") : ""} ${m < 0 ? "bg-early-soft text-early" : m === 0 ? "bg-go-soft text-go" : m <= 15 ? "bg-caution-soft text-[#8a5a00]" : "bg-stop-soft text-stop"}`}>
                         {t}
                       </button>
                     ))}
@@ -268,21 +309,22 @@ export default function OperatorConsole() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button onClick={() => setSheet({ stop: action.stop, kind: action.kind, mode: "actual" })}
                   className="mt-2 h-10 px-1 text-sm font-semibold text-rail underline decoration-rail/30 underline-offset-4 hover:decoration-rail">It happened at a different time…</button>
-                <Link to={`/train/${v.id}`} target="_blank" className="mt-2 inline-flex h-10 items-center gap-1 px-1 text-sm font-semibold text-slate-600 hover:text-rail">
-                  Passenger view <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                </Link>
+                {demo && <PassengerLink id={v.id} className={hl("passenger")} onOpen={() => setOpenedPassenger(true)} />}
               </div>
             </div>
           ) : (
+            <>
             <Card className="mt-3 flex items-center gap-2 border-go/30 bg-go-soft font-semibold text-go">
               <Flag className="h-5 w-5" aria-hidden /> Journey complete. Thank you!
             </Card>
+            {demo && <PassengerLink id={v.id} className={hl("passenger")} onOpen={() => setOpenedPassenger(true)} />}
+            </>
           )}
         </section>
 
         {/* Right: the stations and the trail */}
         <section>
-          <Tabs className="mb-3" value={tab} onChange={setTab}
+          <Tabs className={`mb-3 ${hl("trail")}`} value={tab} onChange={setTab}
             tabs={[["stations", "Stations", ListChecks], ["route", "Route", Route], ["trail", "Changes", ListOrdered]]} />
 
           {tab === "trail" ? <Card><Trail items={trail.data} now={v.now} /></Card> : tab === "route" ? (
@@ -290,14 +332,14 @@ export default function OperatorConsole() {
           ) : (
             <>
               {!archived && <p className="mb-2 text-sm text-slate-600">Tap a time to confirm it or change it.</p>}
-              <Card className="overflow-hidden p-0">
+              <Card className={`overflow-hidden p-0 ${hl("list")}`}>
                 {upcoming.map((s, i) => (
                   <StationRow key={s.seq} stop={s} isNext={i === 0 && firstOpen >= 0} readOnly={archived} flash={flash}
                     onPick={(kind) => setPick({ stop: s, kind })} onHistory={() => setHistoryStop(s)} />
                 ))}
               </Card>
               {done.length > 0 && (
-                <div className="mt-4">
+                <div className={`mt-4 rounded-xl ${hl("done")}`}>
                   <button onClick={() => setShowDone(!showDone)} aria-expanded={showDone}
                     className="flex items-center gap-1 py-1 text-sm font-medium text-slate-700">
                     {showDone ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronRight className="h-4 w-4" aria-hidden />}
@@ -327,15 +369,22 @@ export default function OperatorConsole() {
         </section>
       </div>
 
+      {guided && !archived && (
+        <>
+          <div className="h-72" aria-hidden />
+          <Guide v={v} tab={tab} trail={trail.data} openedPassenger={openedPassenger} historyOpen={!!historyStop}
+            onStep={setGuideStep} />
+        </>
+      )}
       {pending ? (
-        <Toast action={
+        <Toast top={guided} action={
           <button onClick={undo} className="flex h-10 items-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-slate-900">
             <RotateCcw className="h-4 w-4" aria-hidden /> Undo
           </button>
         }>
           {label(pending.kind, pending.stop.name)} {hhmm(pending.at)} · saving in {secondsLeft} s
         </Toast>
-      ) : toast && <Toast>{toast}</Toast>}
+      ) : toast && <Toast top={guided}>{toast}</Toast>}
 
       {sheet && (
         <EditSheet runId={id} sheet={sheet} stops={v.stops} onClose={() => setSheet(null)} journeyNow={journeyNow}
@@ -358,6 +407,26 @@ export default function OperatorConsole() {
       )}
       <StopHistorySheet runId={id} stop={historyStop} onClose={() => setHistoryStop(null)} />
     </Layout>
+  );
+}
+
+// What the journey clock is for (demo only), so nobody presses Play and wonders what to do next.
+function ClockHelp() {
+  return (
+    <p className="mt-2 text-xs leading-relaxed text-white/70">
+      <b className="text-white">You don't need to press Play.</b> Report with the big button and the clock jumps to that moment.
+      Play makes time run by itself (×120: 1 minute = 2 hours): use it to see what happens when nobody reports (times that pass
+      show "No update yet"), or to watch a simulated crew report a journey on its own.
+    </p>
+  );
+}
+
+function PassengerLink({ id, className = "", onOpen }) {
+  return (
+    <Link to={`/train/${id}`} target="_blank" onClick={onOpen}
+      className={`mt-2 inline-flex h-10 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-slate-600 hover:text-rail ${className}`}>
+      Passenger view <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+    </Link>
   );
 }
 
@@ -546,9 +615,9 @@ function EditSheet({ runId, sheet, stops, onClose, onSaved, journeyNow }) {
       <label className="block text-sm font-medium" htmlFor="edit-time">Time (IST)</label>
       <input id="edit-time" type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)}
         className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3 text-lg tabular outline-none focus:border-rail focus:ring-4 focus:ring-rail/10" />
-      {mode === "estimate" && (
+      {(
         <div className="mt-2 flex flex-wrap gap-2">
-          {[-5, 5, 10, 15, 30].map((n) => (
+          {(mode === "estimate" ? [-5, 5, 10, 15, 30] : [-10, -5, 5, 10, 30]).map((n) => (
             <button key={n} onClick={() => setValue(toIstInput(addMinutes(fromIstInput(value), n)))}
               className="h-10 rounded-full border border-slate-300 px-4 text-sm font-medium">{n > 0 ? `+${n}` : n} min</button>
           ))}

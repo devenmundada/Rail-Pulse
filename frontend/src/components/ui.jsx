@@ -2,10 +2,10 @@
 // - navy = RailPulse / Indian Railways, yellow nameboards = stations (Hindi + English, like the real boards),
 // - signal lamps for lateness: green on time, yellow up to 15 min late, red beyond, blue early.
 import { useEffect, useState } from "react";
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarClock, Calculator, ChevronLeft, CircleCheck, ClipboardList, Clock, FlaskConical, LogIn, LogOut, PencilLine,
-  RotateCcw, Sigma, TrainFront, TriangleAlert, Users, X,
+  PlayCircle, RotateCcw, Sigma, TrainFront, TriangleAlert, Users, X,
 } from "lucide-react";
 import { useAuth } from "../auth";
 import { dayLabel, hhmm } from "../lib";
@@ -21,36 +21,68 @@ export function Logo({ className = "h-8 w-8" }) {
   );
 }
 
+// Three separate areas, so the loco pilot's app never shows demo controls:
+//   official  /operator…        the app as a crew would get it: their train, report, correct, changes
+//   demo      /demo, /lab, /how the guided walkthrough, test lab, the maths, journey clocks (marked DEMO)
+//   passenger everything else    read-only live times
+export function areaOf(pathname, search = "") {
+  if (pathname.startsWith("/operator")) return "official";
+  if (new URLSearchParams(search).has("demo")) return "demo";     // e.g. a simulated crew opened from the Demo
+  if (pathname.startsWith("/demo") || pathname.startsWith("/lab") || pathname.startsWith("/how")) return "demo";
+  return "passenger";
+}
+
 export function Layout({ children, wide = false }) {
   const { user, guest, logout, isOperator } = useAuth();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const area = areaOf(pathname, search);
+  const demo = area === "demo";
   const [demoOpen, setDemoOpen] = useState(false);
   const width = wide ? "max-w-6xl" : "max-w-3xl";
   const nav = ({ isActive }) =>
     `flex h-9 items-center gap-1.5 rounded-lg px-2 sm:px-2.5 ${isActive ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"}`;
+  const home = area === "official" ? "/operator" : demo ? "/demo" : "/";
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-30 bg-rail text-white shadow-[0_1px_0_rgb(0_0_0/0.1)]">
+      <header className={`sticky top-0 z-30 text-white shadow-[0_1px_0_rgb(0_0_0/0.1)] ${demo ? "bg-ink" : "bg-rail"}`}>
         <div className={`mx-auto flex h-14 items-center justify-between gap-2 px-3 sm:px-4 ${wide ? "max-w-6xl" : "max-w-5xl"}`}>
-          <Link to={isOperator ? "/operator" : "/"} className="flex shrink-0 items-center gap-2">
+          <Link to={home} className="flex shrink-0 items-center gap-2">
             <Logo />
             <span className="hidden leading-none min-[420px]:block">
               <span className="block text-[17px] font-bold tracking-tight">RailPulse</span>
-              <span className="hidden text-[11px] font-medium text-white/65 md:block">Live times from the train crew</span>
+              <span className="hidden text-[11px] font-medium text-white/65 md:block">
+                {area === "official" ? "Crew app" : demo ? "Demo and tests" : "Live times from the train crew"}
+              </span>
             </span>
+            {demo && <span className="rounded-md bg-board px-1.5 py-0.5 text-[11px] font-bold tracking-wider text-black">DEMO</span>}
           </Link>
           <nav className="flex min-w-0 items-center gap-0.5 text-sm font-medium">
-            {isOperator && <NavLink to="/operator" className={nav} end title="My trains"><ClipboardList className="h-4 w-4" aria-hidden /><span className="hidden md:inline">My trains</span></NavLink>}
-            <NavLink to="/" className={nav} end title="Passenger view"><TrainFront className="h-4 w-4" aria-hidden /><span className="hidden md:inline">{isOperator ? "Passenger view" : "Trains"}</span></NavLink>
-            <NavLink to="/lab" className={nav} title="Test lab"><FlaskConical className="h-4 w-4" aria-hidden /><span className="hidden md:inline">Test lab</span></NavLink>
-            <NavLink to="/how" className={nav} title="How it works"><Sigma className="h-4 w-4" aria-hidden /><span className="hidden md:inline">How it works</span></NavLink>
-            <button onClick={() => setDemoOpen(true)} title="Your private demo"
-              className="ml-1 flex h-9 items-center gap-1 rounded-lg bg-white/10 px-2 text-xs font-semibold text-white hover:bg-white/20">
-              <Users className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">Demo</span>
-            </button>
+            {area === "official" && <>
+              <NavLink to="/operator" className={nav} title="My train"><ClipboardList className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">My train</span></NavLink>
+              <NavLink to="/demo" className={nav} title="Demo (separate from the crew app)"><PlayCircle className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">Demo</span></NavLink>
+            </>}
+            {demo && <>
+              <NavLink to="/demo" className={nav} title="Guided demo"><PlayCircle className="h-4 w-4" aria-hidden /><span className="hidden md:inline">Guided demo</span></NavLink>
+              <NavLink to="/lab" className={nav} title="Test lab"><FlaskConical className="h-4 w-4" aria-hidden /><span className="hidden md:inline">Test lab</span></NavLink>
+              <NavLink to="/how" className={nav} title="How it works"><Sigma className="h-4 w-4" aria-hidden /><span className="hidden md:inline">How it works</span></NavLink>
+              <button onClick={() => setDemoOpen(true)} title="Your private demo"
+                className="flex h-9 items-center gap-1 rounded-lg px-2 text-white/80 hover:bg-white/10 hover:text-white">
+                <Users className="h-4 w-4" aria-hidden /><span className="hidden lg:inline">Demo code</span>
+              </button>
+              <Link to={isOperator ? "/operator" : "/"} title={isOperator ? "Leave the demo: the crew app" : "Leave the demo: live times"}
+                className="ml-1 flex h-9 items-center gap-1 rounded-lg bg-white px-2.5 text-xs font-semibold text-ink hover:bg-rail-soft">
+                <X className="h-4 w-4" aria-hidden /><span className="hidden sm:inline">Exit demo</span>
+              </Link>
+            </>}
+            {area === "passenger" && <>
+              <NavLink to="/" className={nav} end title="Trains"><TrainFront className="h-4 w-4" aria-hidden /><span className="hidden md:inline">Trains</span></NavLink>
+              {isOperator && <NavLink to="/operator" className={nav} title="My train"><ClipboardList className="h-4 w-4" aria-hidden /><span className="hidden md:inline">My train</span></NavLink>}
+              <NavLink to="/demo" className={nav} title="Demo"><PlayCircle className="h-4 w-4" aria-hidden /><span className="hidden md:inline">Demo</span></NavLink>
+            </>}
             {user ? (
               <>
-                <span className="ml-1 hidden rounded-md bg-board px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-black sm:inline" title={user.name}>{user.role}</span>
+                {!demo && <span className="ml-1 hidden rounded-md bg-board px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-black sm:inline" title={user.name}>{user.role}</span>}
                 <button onClick={() => { logout(); navigate("/login"); }} aria-label="Log out" title="Log out"
                   className="flex h-9 items-center gap-1 rounded-lg px-2 text-white/85 hover:bg-white/10 hover:text-white">
                   <LogOut className="h-4 w-4" aria-hidden /><span className="hidden lg:inline">Log out</span>
@@ -64,16 +96,16 @@ export function Layout({ children, wide = false }) {
             )}
           </nav>
         </div>
-        <div className="h-1 bg-board" />
+        <div className={demo ? "h-1 bg-[repeating-linear-gradient(135deg,#ffd200_0_12px,#111_12px_24px)]" : "h-1 bg-board"} />
       </header>
       <main className={`mx-auto w-full flex-1 px-4 py-5 sm:py-7 ${width}`}>{children}</main>
       <footer className="border-t border-slate-200 bg-white/60">
         <div className={`mx-auto flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-slate-500 ${width}`}>
-          <span>All times are Indian Standard Time · updates appear within 5 seconds · demo journeys run on a simulated clock</span>
+          <span>All times are Indian Standard Time · updates appear within 5 seconds{demo ? " · demo journeys run on a simulated clock" : ""}</span>
           <span className="flex items-center gap-3"><Lamp tone="go" /> on time <Lamp tone="caution" /> up to 15 min late <Lamp tone="stop" /> more than 15 min late</span>
         </div>
       </footer>
-      <DemoSheet open={demoOpen} onClose={() => setDemoOpen(false)} />
+      {demo && <DemoSheet open={demoOpen} onClose={() => setDemoOpen(false)} />}
     </div>
   );
 }
@@ -373,9 +405,9 @@ export function Spinner({ className = "h-5 w-5" }) {
 }
 
 // Floating message at the bottom (never moves the page under the operator's thumb).
-export function Toast({ children, action }) {
+export function Toast({ children, action, top = false }) {
   return (
-    <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-4 z-40 mx-auto max-w-md px-4 pb-[env(safe-area-inset-bottom)]">
+    <div role="status" aria-live="polite" className={`fixed inset-x-0 ${top ? "top-[4.5rem]" : "bottom-4"} z-40 mx-auto max-w-md px-4 pb-[env(safe-area-inset-bottom)]`}>
       <div className="sheet-in flex items-center justify-between gap-3 rounded-2xl bg-rail-ink px-4 py-3 font-medium text-white shadow-2xl ring-1 ring-white/10">
         <span className="flex items-center gap-2"><CircleCheck className="h-5 w-5 shrink-0 text-board" aria-hidden />{children}</span>
         {action}

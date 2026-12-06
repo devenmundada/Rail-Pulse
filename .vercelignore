@@ -15,3 +15,6 @@ frontend/dist/
 backend/tests/
 CLAUDE.md
 docs/
+
+# Video project (local only)
+video/

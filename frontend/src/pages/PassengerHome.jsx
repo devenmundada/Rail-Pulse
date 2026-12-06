@@ -33,8 +33,8 @@ export default function PassengerHome() {
           Times reported by the crew on board and recalculated for every station ahead. No account, no app to install.
         </p>
         <p className="mt-2 max-w-xl rounded-xl bg-rail-soft px-3 py-2 text-sm text-slate-700">
-          <b>Demo:</b> each journey runs on its own clock so you can watch hours in minutes. <b>Vidarbha</b> and <b>Gitanjali</b> are
-          reported by a simulated crew; open one and watch. Use <i>Play</i>, <i>Next event</i> or <i>Restart</i> on any train.
+          Reviewing RailPulse? The <Link to="/demo" className="font-semibold text-rail underline underline-offset-2">Demo</Link> has a
+          2-minute guided walkthrough, simulated crews and the test lab.
         </p>
         <label className="relative mt-5 block">
           <span className="sr-only">Search trains or stations</span>

@@ -139,12 +139,12 @@ export default function Lab() {
                     <>
                       <Checks res={res} />
                       <div className="mt-3 flex flex-wrap gap-2 text-sm">
-                        <Link to={`/train/${res.run_id}${res.focus_seq ? `?at=${res.focus_seq}` : ""}`}
+                        <Link to={`/train/${res.run_id}?demo=1${res.focus_seq ? `&at=${res.focus_seq}` : ""}`}
                           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rail px-3 font-semibold text-white">
                           Open passenger view <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                         </Link>
                         {isOperator && (user.role === "ADMIN" || user.email.startsWith(OPERATOR_OF[c.train])) ? (
-                          <Link to={`/operator/run/${res.run_id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rail px-3 font-semibold text-rail">
+                          <Link to={`/demo/run/${res.run_id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rail px-3 font-semibold text-rail">
                             Open as train manager <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                           </Link>
                         ) : (

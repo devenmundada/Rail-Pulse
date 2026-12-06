@@ -33,7 +33,7 @@ def my_runs(db: Session = Depends(get_db), user: User = Depends(operator_only), 
     refresh_demo_if_stale(db, sandbox)
     q = (select(TrainRun).where(TrainRun.status != "ARCHIVED", TrainRun.sandbox_code == sandbox)
          .options(selectinload(TrainRun.train), selectinload(TrainRun.operator))
-         .order_by(TrainRun.scenario.like("lab:%"), TrainRun.train_number, TrainRun.id.desc()))
+         .order_by(TrainRun.scenario.like("lab:%"), TrainRun.scenario.like("guide:%"), TrainRun.train_number, TrainRun.id.desc()))
     if user.role == OPERATOR:
         q = q.where(TrainRun.operator_id == user.id)
     out = []

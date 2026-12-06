@@ -46,7 +46,7 @@ export function JourneyClock({ v, onView, operatorPath = false }) {
     setBusy(true);
     try {
       const { run_id } = await call(`/api/runs/${v.id}/restart`, { method: "POST" });
-      navigate(operatorPath ? `/operator/run/${run_id}` : `/train/${run_id}${window.location.search}`);
+      navigate(operatorPath ? `/demo/run/${run_id}` : `/train/${run_id}${window.location.search}`);
     } catch (e) {
       setError(e);
     } finally {

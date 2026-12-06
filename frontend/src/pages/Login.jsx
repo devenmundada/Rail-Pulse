@@ -1,8 +1,9 @@
 // The front door. Opening the app lands here: the product in one picture (computed live by the engine),
-// the core path in 60 seconds (train manager first), a guest option, and the other accounts and email login folded away.
+// three clear doors (the crew app as a loco pilot would get it, the guided demo, passengers), and the other
+// accounts and email login folded away.
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { ArrowRight, Bot, ChevronDown, ShieldCheck, TrainFront, User } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, PlayCircle, ShieldCheck, TrainFront, User } from "lucide-react";
 import { useAuth } from "../auth";
 import { api } from "../lib";
 import { ErrorNote, Lamp, Logo } from "../components/ui";
@@ -72,6 +73,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const from = location.state?.from;
   const loggedInHere = useRef(false);   // set on a successful login on this page (not when already logged in)
+  const dest = useRef(null);            // where the button that was used goes (e.g. the guided demo)
   // Back to the page that asked for a login; train managers go to their trains unless that was an operator page.
   const home = (u) => {
     const op = ["OPERATOR", "ADMIN"].includes(u?.role);
@@ -79,20 +81,22 @@ export default function Login() {
     return op ? "/operator" : "/";
   };
 
-  if (entered) return <Navigate to={home(user)} replace state={loggedInHere.current ? { justLoggedIn: true } : undefined} />;
+  if (entered) return <Navigate to={dest.current || home(user)} replace state={loggedInHere.current ? { justLoggedIn: true } : undefined} />;
 
-  async function submit(e, demoEmail) {
+  async function submit(e, demoEmail, to) {
     e?.preventDefault();
     setBusy(true);
     setError(null);
     try {
       loggedInHere.current = true;
+      dest.current = to || null;
       const u = demoEmail
         ? await login(demoEmail, DEMO_PASSWORD)
         : mode === "login" ? await login(email, password) : await register(name, email, password);
-      navigate(home(u), { replace: true, state: { justLoggedIn: true } });
+      navigate(to || home(u), { replace: true, state: { justLoggedIn: true } });
     } catch (err) {
       loggedInHere.current = false;
+      dest.current = null;
       err.fromDemo = !!demoEmail;   // show the error next to the button that was used
       setError(err);
     } finally {
@@ -119,12 +123,16 @@ export default function Login() {
             wins back, and passengers see it within seconds. Every change is kept with who made it and why.
           </p>
           {/* Phones: the hero is long, so put the main way in right under it. */}
-          <div className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-2 lg:hidden">
+          <div className="mt-5 grid grid-cols-2 gap-2 lg:hidden">
             <button disabled={busy} onClick={(e) => submit(e, ACCOUNTS[0].email)}
-              className="flex h-12 items-center justify-center gap-2 rounded-xl bg-board px-3 font-semibold text-rail disabled:opacity-60">
-              <TrainFront className="h-5 w-5" aria-hidden />{busy ? "Logging in…" : "Start as the train manager"}
+              className="flex h-12 items-center justify-center gap-2 rounded-xl bg-white px-3 font-semibold text-rail disabled:opacity-60">
+              <TrainFront className="h-5 w-5" aria-hidden />Loco pilot app
             </button>
-            <a href="#how-to-test" className="flex h-12 items-center rounded-xl px-3 text-sm font-semibold text-white ring-1 ring-white/30">More</a>
+            <button disabled={busy} onClick={(e) => submit(e, ACCOUNTS[0].email, "/demo?start=1")}
+              className="flex h-12 items-center justify-center gap-2 rounded-xl bg-board px-3 font-semibold text-black disabled:opacity-60">
+              <PlayCircle className="h-5 w-5" aria-hidden />Guided demo
+            </button>
+            <a href="#how-to-test" className="col-span-2 text-center text-sm font-semibold text-white/80 underline underline-offset-4">What's the difference?</a>
           </div>
           {error?.fromDemo && <div className="mt-2 lg:hidden"><ErrorNote error={error} /></div>}
           <Story />
@@ -134,30 +142,30 @@ export default function Login() {
 
       <section className="flex items-start justify-center px-4 py-8 sm:px-8 lg:items-center">
         <div className="w-full max-w-md">
-          <div id="how-to-test" className="scroll-mt-4 rounded-2xl border border-board/70 bg-[#fffbea] p-4">
-            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7a5b00]">See the core in 60 seconds</div>
-            <ol className="mt-2 space-y-1.5 text-sm text-slate-800">
-              <li><b>1.</b> Start as the <b>train manager</b> of 12722 Dakshin (button below).</li>
-              <li><b>2.</b> Tap <b>+30 late</b> at Agra: every station ahead is recalculated, and the changed times light up.</li>
-              <li><b>3.</b> Tap <b>History</b> on any station: who changed what, when and why. Nothing is ever overwritten.</li>
-              <li><b>4.</b> Open <b>Passenger view</b>: the same times, read-only.</li>
-            </ol>
-            <p className="mt-2 text-xs text-slate-600">
-              Then, if you have time: two trains that report by themselves, the <b>Test lab</b> (23 cases, each checked) and <b>How it works</b> (the maths).
-              Your demo is private: other reviewers never see your taps.
-            </p>
-          </div>
+          <div id="how-to-test" className="scroll-mt-4 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">How do you want to try it?</div>
 
           <button disabled={busy} onClick={(e) => submit(e, ACCOUNTS[0].email)}
-            className="group mt-4 flex w-full items-center justify-between gap-3 rounded-2xl bg-rail p-4 text-left text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-60">
+            className="group mt-2 flex w-full items-center justify-between gap-3 rounded-2xl bg-rail p-4 text-left text-white shadow-lift transition hover:bg-rail-deep disabled:opacity-60">
             <span className="flex items-center gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-board text-rail"><TrainFront className="h-6 w-6" aria-hidden /></span>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-rail"><TrainFront className="h-6 w-6" aria-hidden /></span>
               <span>
-                <span className="block font-semibold">{busy ? "Logging in…" : "Start as the train manager"}</span>
-                <span className="block text-sm text-white/75">12722 Dakshin Express · report times, watch the cascade</span>
+                <span className="block font-semibold">{busy ? "Logging in…" : "Loco pilot app"}</span>
+                <span className="block text-sm text-white/75">The app as a crew would get it, for 12722 Dakshin Express. Only what's needed to run the journey: no demo controls.</span>
               </span>
             </span>
             <ArrowRight className="h-5 w-5 shrink-0 transition group-hover:translate-x-0.5" aria-hidden />
+          </button>
+
+          <button disabled={busy} onClick={(e) => submit(e, ACCOUNTS[0].email, "/demo?start=1")}
+            className="group mt-2 flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-board bg-[#fffbea] p-4 text-left transition hover:shadow-lift disabled:opacity-60">
+            <span className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-board text-black"><PlayCircle className="h-6 w-6" aria-hidden /></span>
+              <span>
+                <span className="block font-semibold">Guided demo · 2 minutes</span>
+                <span className="block text-sm text-slate-700">Step by step: report a delay, watch every station ahead change, fix a mistake, see who changed what. The button to tap glows.</span>
+              </span>
+            </span>
+            <ArrowRight className="h-5 w-5 shrink-0 text-[#7a5b00] transition group-hover:translate-x-0.5" aria-hidden />
           </button>
 
           <button onClick={() => { continueAsGuest(); navigate(from || "/", { replace: true }); }}

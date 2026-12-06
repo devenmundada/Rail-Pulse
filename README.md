@@ -21,16 +21,24 @@ Every day, millions of Indian Railways passengers wait without knowing when thei
 - App: **https://rail-pulse-lilac.vercel.app** (Vercel, Singapore region · Neon Postgres, Singapore)
 - Demo password for all accounts: `railpulse123`
 
-Opening the link shows the **login page first**. The main button, **Start as the train manager**, logs you in to 12722 Dakshin and opens its screen. You can also **Continue as a passenger (no account)**. The other demo accounts and email login are one tap further down.
+Opening the link shows the **login page first**, with three separate doors:
+- **Loco pilot app**: the app as a train manager would get it (12722 Dakshin Express). Only what is needed to run the journey: the big *Arrived / Departed* button, the next-station check, estimates, corrections and the changes trail. **No demo controls** (no journey clock, no test lab, no shortcuts). Because nobody can wait 24 hours, this practice journey's clock moves to each event as you report it; on a real train every tap records the real time.
+- **Guided demo** (about 2 minutes): its own fresh journey of 12722 with one instruction at a time, and the button to tap glows yellow. Nothing moves by itself, so you never wait.
+- **Continue as a passenger (no account)**: read-only live times.
 
-### See the core in 60 seconds
-1. **Start as the train manager** (12722 Dakshin).
-2. Tap **+30 late** at Agra. Every station ahead is recalculated, and the times that changed are highlighted with their old value ("was 12:35"). Stations where the timetable's spare time absorbs the delay stay unchanged.
-3. Tap **History** on any station to see who changed what, when and why. Nothing is ever overwritten.
-4. Open **Passenger view** to see the same times, read-only.
+The other demo accounts and email login are one tap further down. Demo pages have a black, striped **DEMO** header; the crew app never shows demo controls.
+
+### The guided demo (7 steps)
+1. Report **Agra 30 minutes late** (tap **+30 late**).
+2. Watch every station ahead change: changed times are ringed with their old value ("was 12:35"), and the delay shrinks where the timetable has spare time (Agra +30 → Jhansi +23 → Itarsi +7 → Nagpur on time).
+3. Leave Agra with the big button.
+4. Answer the **next station check** (Looks right / Change).
+5. **Fix a mistake**: correct the Agra arrival. The old time is kept, never overwritten.
+6. Open **Changes**: who changed what, when and why.
+7. Open **Passenger view**: the same times, read-only.
 
 ### Then, if you have time
-- **Self-reporting trains:** open **12105 Vidarbha** or **12859 Gitanjali** (as a passenger, or with their accounts). A simulated crew reports them by itself on a fast **journey clock** (1 real minute = 2 or 4 journey hours).
+- **Self-reporting trains** (Demo page → *Watch a simulated crew*): **12105 Vidarbha** or **12859 Gitanjali**. Nothing to tap: a simulated crew reports the journey by itself on a fast **journey clock** (1 real minute = 2 or 4 journey hours).
 - **Test lab:** press **Run every case**. There are 23 cases: on time, absorbed, partly recovered, delay appears later, early at passenger and technical stops, estimates, needs-review, no report, correction, double tap, overnight, wrong order, append-only, roles, private demo, archived. Each builds a real journey and **recomputes the numbers independently** to check the engine.
 - **How it works:** the rule, a live what-if calculator with the working at every station, the learned section times, and a backtest of how far off each forecasting method was.
 
@@ -44,9 +52,9 @@ Opening the link shows the **login page first**. The main button, **Start as the
 | Admin | `admin@railpulse.demo` | Every train |
 | Passenger | `passenger@railpulse.demo` (or no account) | Read-only |
 
-**The journey clock (demo only).** Real trains run on the real clock. In the demo each journey has its own clock so a 31-hour journey can be watched in minutes: **Play / Pause**, speed **×1 to ×480**, **Next event** (jump to just before the next thing that happens) and **Restart**. The engine never knows: it only ever receives "now". A tap on a simulated clock may say *when* it happened; the clock moves forward to it. Simulated-crew journeys start when someone first opens them.
+**The journey clock (demo only, never in the crew app or the passenger view).** Real trains run on the real clock. You never need to press Play: reporting moves the clock to that moment. Play lets time run by itself, to see what happens when nobody reports or to watch a simulated crew. In the demo each journey has its own clock so a 31-hour journey can be watched in minutes: **Play / Pause**, speed **×1 to ×480**, **Next event** (jump to just before the next thing that happens) and **Restart**. The engine never knows: it only ever receives "now". A tap on a simulated clock may say *when* it happened; the clock moves forward to it. Simulated-crew journeys start when someone first opens them.
 
-**Private demos.** Every browser gets its own copy of every journey (a 6-letter demo code), so two reviewers testing at the same time never see each other's taps. The operator and passenger tabs of one browser share it; `/join/CODE` opens the same demo on another device (header → *Demo*).
+**Private demos.** Every browser gets its own copy of every journey (a 6-letter demo code), so two reviewers testing at the same time never see each other's taps. The operator and passenger tabs of one browser share it; `/join/CODE` opens the same demo on another device (Demo header → *Demo code*).
 
 **Design.** Built to look like the railway it serves: Indian Railways navy, yellow station nameboards with Hindi and English names, a platform-style display board for each station, and signal-lamp colours for lateness everywhere (green on time, yellow up to 15 min late, red beyond). Big condensed numerals for times, one big button for the crew, and a route strip on every train card showing where the train is.
 
@@ -80,7 +88,7 @@ Full rules and every edge case: [SPEC.md](SPEC.md).
 - **Fastest run / shortest halt** per section: estimates (~90–95% of scheduled, plus known slack such as Chandrapur → Ballarshah: 33 min scheduled, ~10–13 min actual). An actual run faster than our "fastest" is flagged as a learning signal.
 - **Past journeys** (10 per train) are **simulated** so the typical section times have something to learn from. They are stored exactly like reported journeys (archived runs with actual times), so in production the history is simply what crews reported. Demo and test-lab journeys never teach the model.
 - **Demo only:** the journey clock, the simulated crew on 12105 and 12859, and private demos per browser. Five trains with realistic (not official) timetables, including an overnight 31-hour journey and one technical halt (Chakradharpur, crew change).
-- **Demo journeys** are created relative to the current time so the demo works at any hour. *Start every journey again* (header → Demo) archives old runs (never deletes them) and starts new ones. After `DEMO_AUTO_RESET_MINUTES` (default 60, `0` = off) without anyone using a demo, its next visit does this automatically. A unique row in `demo_refreshes` makes sure only one request refreshes, even with several serverless instances.
+- **Demo journeys** are created relative to the current time so the demo works at any hour. *Start every journey again* (Demo header → Demo code) archives old runs (never deletes them) and starts new ones. After `DEMO_AUTO_RESET_MINUTES` (default 60, `0` = off) without anyone using a demo, its next visit does this automatically. A unique row in `demo_refreshes` makes sure only one request refreshes, even with several serverless instances.
 - **Users** are seeded. Passengers can self-register; operators are created by the railway.
 - **Connectivity:** operators are assumed online; an offline queue is future work.
 

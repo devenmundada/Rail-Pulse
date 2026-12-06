@@ -17,7 +17,7 @@ from ..db import get_db, utcnow
 from ..deps import ensure_same_sandbox, sandbox_code
 from ..models import SIM, Sandbox, TrainRun, User
 from ..security import optional_user
-from ..seed import create_demo_runs, get_sandbox, new_sandbox, normal_code, restart_demo_story, touch
+from ..seed import create_demo_runs, get_sandbox, new_sandbox, normal_code, restart_demo_story, start_guide, touch
 
 router = APIRouter(prefix="/api", tags=["demo"])
 
@@ -46,6 +46,15 @@ def reset_sandbox(db: Session = Depends(get_db), sandbox: str = Depends(sandbox_
                   _: User | None = Depends(optional_user)):
     """Start every demo journey again (old ones are archived, never deleted)."""
     return {"run_ids": create_demo_runs(db, sandbox=sandbox)}
+
+
+@router.post("/guide")
+def guide(db: Session = Depends(get_db), sandbox: str = Depends(sandbox_code),
+          _: User | None = Depends(optional_user)):
+    """Start the guided demo on a fresh journey of its own (an earlier walkthrough is archived)."""
+    run = start_guide(db, sandbox)
+    touch(db, sandbox)
+    return {"run_id": run.id}
 
 
 # ───────────── the journey clock ─────────────

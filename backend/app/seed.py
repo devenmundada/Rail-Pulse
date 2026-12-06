@@ -332,8 +332,28 @@ def create_demo_runs(db: Session, now: datetime | None = None, sandbox: str = DE
     return [story(db, sandbox, now).id for story in DEMO_STORIES.values()]
 
 
+GUIDE_SCENARIO = "guide:12722"
+
+
+def start_guide(db: Session, sandbox: str, now: datetime | None = None) -> TrainRun:
+    """The guided demo's own journey of 12722 (the same starting point as the train manager's), so the
+    walkthrough always starts fresh and never touches the journey in the loco pilot app.
+    Any earlier walkthrough journey in this sandbox is archived (kept, never deleted)."""
+    now = (aware(now) or utcnow()).replace(second=0, microsecond=0)
+    for old in db.execute(select(TrainRun).where(TrainRun.sandbox_code == sandbox, TrainRun.scenario == GUIDE_SCENARIO,
+                                                 TrainRun.status != "ARCHIVED")).scalars():
+        old.status = "ARCHIVED"
+    db.commit()
+    get_sandbox(db, sandbox)
+    run = new_run(db, "12722", now - timedelta(minutes=140), sandbox, GUIDE_SCENARIO, real_now=now)
+    record(db, run, "dep", 1, aware(run.scheduled_start) + timedelta(seconds=30))
+    return run
+
+
 def restart_demo_story(db: Session, run: TrainRun, now: datetime | None = None) -> TrainRun:
     """Start this demo journey again from the beginning (the old one is archived)."""
+    if run.scenario == GUIDE_SCENARIO:
+        return start_guide(db, run.sandbox_code or DEFAULT_SANDBOX, now)
     now = (aware(now) or utcnow()).replace(second=0, microsecond=0)
     number = (run.scenario or "").split(":", 1)[-1]
     if number not in DEMO_STORIES:

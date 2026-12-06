@@ -162,6 +162,34 @@ def test_restart_gives_a_fresh_journey(client):
     assert client.get(f"/api/runs/{vid['id']}").json()["status"] == "ARCHIVED"
 
 
+def test_guided_demo_gets_its_own_fresh_journey_hidden_from_passengers(client):
+    code = client.post("/api/sandbox").json()["code"]
+    h = {"X-Sandbox": code}
+    official = next(r for r in client.get("/api/runs", headers=h).json() if r["train"]["number"] == "12722")
+    first = client.post("/api/guide", headers=h).json()["run_id"]
+    second = client.post("/api/guide", headers=h).json()["run_id"]
+    assert len({official["id"], first, second}) == 3
+    # Starting again archives the earlier walkthrough, never the loco pilot app's own journey.
+    assert client.get(f"/api/runs/{first}", headers=h).json()["status"] == "ARCHIVED"
+    assert client.get(f"/api/runs/{official['id']}", headers=h).json()["status"] != "ARCHIVED"
+    # Same starting point as the train manager's journey: left Delhi on time, Agra next.
+    v = client.get(f"/api/runs/{second}", headers=h).json()
+    assert v["scenario"] == "guide:12722" and v["stops"][0]["dep"]["source"] == "ACTUAL"
+    assert v["stops"][1]["arr"]["source"] != "ACTUAL"
+    # Passengers and station boards see only the real journey, once.
+    assert [r["id"] for r in client.get("/api/runs", headers=h).json() if r["train"]["number"] == "12722"] == [official["id"]]
+    board = [r["run_id"] for r in client.get("/api/stations/AGC/board", headers=h).json()["trains"]]
+    assert official["id"] in board and second not in board
+    # The train manager can report on it, and Restart gives another fresh walkthrough.
+    op = {**h, **login(client, "op.dakshin@railpulse.demo")}
+    assert any(r["id"] == second for r in client.get("/api/operator/runs", headers=op).json())
+    r = client.post(f"/api/operator/runs/{second}/events", headers=op,
+                    json={"event_type": "ACTUAL", "kind": "arr", "stop_seq": 2, "value_time": v["stops"][1]["arr"]["value"]})
+    assert r.status_code == 200, r.text
+    third = client.post(f"/api/runs/{second}/restart", headers=h).json()["run_id"]
+    assert client.get(f"/api/runs/{third}", headers=h).json()["scenario"] == "guide:12722"
+
+
 # ───────────── test lab ─────────────
 
 def test_every_lab_case_passes_its_own_checks(client):

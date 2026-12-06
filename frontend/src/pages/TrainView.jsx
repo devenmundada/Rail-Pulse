@@ -46,9 +46,10 @@ export default function TrainView() {
 
   return (
     <Layout wide>
-      <div className="mb-3"><BackLink to="/">All trains</BackLink></div>
+      <div className="mb-3">{params.has("demo") ? <BackLink to="/demo">Demo</BackLink> : <BackLink to="/">All trains</BackLink>}</div>
       <TrainHeader v={v} reason={latestReason?.reason}>
-        <JourneyClock v={v} onView={run.setData} />
+        {/* The journey clock is a demo control: only when opened from the Demo, never for real passengers. */}
+        {params.has("demo") && <JourneyClock v={v} onView={run.setData} />}
       </TrainHeader>
       {v.status === "ARCHIVED" && <div className="mt-4"><ArchivedNote to="/" label="See today's trains" /></div>}
 
