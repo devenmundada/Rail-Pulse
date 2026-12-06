@@ -267,7 +267,7 @@ def apply_event(db: Session, run: TrainRun, user: User, etype: str, kind: str, s
 
     if run.status == "ARCHIVED":
         raise HTTPException(409, "This journey was archived when the demo restarted. "
-                                 "Go back to My trains and open today's run.")
+                                 "Go back to My train and open today's journey.")
 
     if client_event_id and not preview:
         dup = db.execute(select(RunEvent).where(RunEvent.client_event_id == client_event_id)).scalar_one_or_none()

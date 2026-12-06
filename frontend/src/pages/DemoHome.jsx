@@ -2,7 +2,7 @@
 // wonders whether to sit and watch or to tap something.
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowRight, Bot, FlaskConical, PlayCircle, Sigma } from "lucide-react";
+import { ArrowRight, Bot, FlaskConical, PlayCircle, RotateCcw, Sigma } from "lucide-react";
 import { useAuth } from "../auth";
 import { usePoll } from "../lib";
 import { Card, ErrorNote, Eyebrow, Layout } from "../components/ui";
@@ -31,6 +31,23 @@ export default function DemoHome() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const autoStarted = useRef(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
+
+  async function resetAll() {
+    if (!window.confirm("Start every journey again, including the loco pilot app's? Old journeys are archived, never deleted.")) return;
+    setResetting(true);
+    setError(null);
+    try {
+      await call("/api/sandbox/reset", { method: "POST" });
+      await runs.reload();
+      setResetDone(true);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setResetting(false);
+    }
+  }
 
   // The walkthrough needs someone allowed to report for 12722: its train manager or the admin.
   async function startWalkthrough() {
@@ -129,6 +146,16 @@ export default function DemoHome() {
             <p className="mt-1 text-sm text-slate-600">The rule in one line, a what-if calculator, the figures learned from past journeys, and how accurate it is.</p>
           </Card>
         </Link>
+      </div>
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
+        <p className="max-w-md">
+          <b className="text-ink">Start everything again.</b> Fresh journeys for every train, including the loco pilot app's own practice
+          journey (for example after you have driven it to the end). Old journeys are archived, never deleted.
+        </p>
+        <button onClick={resetAll} disabled={resetting}
+          className="flex h-10 items-center gap-1.5 rounded-xl bg-ink px-4 font-semibold text-white transition hover:bg-black disabled:opacity-50">
+          <RotateCcw className="h-4 w-4" aria-hidden />{resetting ? "Starting again…" : resetDone ? "Done · start again" : "Start every journey again"}
+        </button>
       </div>
     </Layout>
   );

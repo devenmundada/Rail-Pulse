@@ -317,6 +317,11 @@ export default function OperatorConsole({ demo = false }) {
             <Card className="mt-3 flex items-center gap-2 border-go/30 bg-go-soft font-semibold text-go">
               <Flag className="h-5 w-5" aria-hidden /> Journey complete. Thank you!
             </Card>
+            {!demo && sim && (
+              <p className="mt-2 text-sm text-slate-600">
+                Practice journey finished. To run it again: <Link to="/demo" className="font-semibold text-rail underline underline-offset-2">Demo</Link> → <b>Start every journey again</b>.
+              </p>
+            )}
             {demo && <PassengerLink id={v.id} className={hl("passenger")} onOpen={() => setOpenedPassenger(true)} />}
             </>
           )}

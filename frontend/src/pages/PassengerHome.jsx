@@ -53,7 +53,7 @@ export default function PassengerHome() {
       {runs.loading && !runs.data ? <Skeleton rows={3} /> : (
         <div className="space-y-3">
           {(runs.data || []).map((r) => (
-            <Link key={r.id} to={`/train/${r.id}`} className="group block">
+            <Link key={r.id} to={r.autopilot && !r.autopilot.done ? `/train/${r.id}?demo=1` : `/train/${r.id}`} className="group block">
               <Card className="transition group-hover:border-rail/40 group-hover:shadow-lift">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -64,7 +64,7 @@ export default function PassengerHome() {
                     <div className="mt-1 text-sm text-slate-500">{r.from} → {r.to}</div>
                     {r.autopilot && !r.autopilot.done && (
                       <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-rail-soft px-1.5 py-0.5 text-[11px] font-semibold text-rail">
-                        <Bot className="h-3 w-3" aria-hidden />{r.clock?.speed ? `Runs by itself · 1 min = ${r.clock.speed / 60} h` : "Runs by itself · starts when you open it"}
+                        <Bot className="h-3 w-3" aria-hidden />{r.clock?.speed ? `Demo: simulated crew · 1 min = ${r.clock.speed / 60} h` : "Demo: simulated crew · plays when you open it"}
                       </div>
                     )}
                   </div>
